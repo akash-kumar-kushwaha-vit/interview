@@ -2,7 +2,7 @@ import json
 import logging
 import os
 from fastapi.responses import StreamingResponse
-from core.config import groq_client
+from core.config import GROQ_MODEL, groq_client
 from routes.auth import get_collection_name, get_user_dir
 
 # Set up logging for visibility in your terminal
@@ -42,7 +42,7 @@ def evaluate_followup_answer(question: str, code: str, followup: str, answer: st
     """
     try:
         completion = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -174,7 +174,7 @@ def start_followup(state):
             full_response_text = ""
             try:
                 completion = groq_client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
+                    model=GROQ_MODEL,
                     messages=messages,
                     stream=True,
                     max_tokens=250,
@@ -301,7 +301,7 @@ def start_followup(state):
         full_response_text = ""
         try:
             completion = groq_client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model=GROQ_MODEL,
                 messages=messages,
                 stream=True,
                 max_tokens=250,

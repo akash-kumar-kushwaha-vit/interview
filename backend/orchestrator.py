@@ -2,6 +2,7 @@ import os
 from groq import Groq
 import google.generativeai as genai
 import httpx  # For calling LM Studio
+from core.config import GROQ_MODEL
 
 class InterviewOrchestrator:
     def __init__(self):
@@ -12,7 +13,7 @@ class InterviewOrchestrator:
     async def get_hr_response(self, user_input, history):
         # Use Groq for speed in HR rounds
         completion = self.groq_client.chat.completions.create(
-            model="llama3-8b-8192",
+            model=GROQ_MODEL,
             messages=[{"role": "system", "content": "You are a professional HR manager."}] + history + [{"role": "user", "content": user_input}],
             stream=True
         )

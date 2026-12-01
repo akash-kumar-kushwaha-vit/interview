@@ -1,7 +1,7 @@
-from core.config import groq_client
+from core.config import GROQ_MODEL, groq_client
 
 class NLPEngine:
-    def __init__(self, model="llama-3.3-70b-versatile"):
+    def __init__(self, model=GROQ_MODEL):
         self.model = model
 
     def analyze_behavioral_response(self, user_input, job_role):

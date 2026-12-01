@@ -3,7 +3,7 @@ import json
 import logging
 from fastapi import HTTPException
 import httpx
-from core.config import groq_client
+from core.config import GROQ_MODEL, groq_client
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -60,10 +60,10 @@ async def query_local_llm(lm_studio_url: str, system_prompt: str, user_prompt: s
         return None
 
 def query_groq(system_prompt: str, user_prompt: str):
-    """Queries Groq Cloud model (Llama-3.3-70b-versatile)."""
+    """Queries the configured Groq Cloud model."""
     try:
         completion = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -391,7 +391,7 @@ async def analyze_code_service(request):
             critique = lm_res.json()['choices'][0]['message']['content']
 
             follow_up = groq_client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model=GROQ_MODEL,
                 messages=[
                     {"role": "system", "content": "Ask follow-up"},
                     {"role": "user", "content": critique}

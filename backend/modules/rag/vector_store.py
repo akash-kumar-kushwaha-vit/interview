@@ -12,7 +12,7 @@ class VectorStore:
         )
 
     def add_document(self, doc_id, text, metadata):
-        self.collection.add(
+        self.collection.upsert(
             documents=[text],
             metadatas=[metadata],
             ids=[doc_id]

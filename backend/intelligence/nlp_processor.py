@@ -1,5 +1,5 @@
 import json
-from core.config import groq_client
+from core.config import GROQ_MODEL, groq_client
 
 class NLPProcessor:
     def __init__(self, nlp_engine=None, retriever=None):
@@ -31,7 +31,7 @@ class NLPProcessor:
         
         try:
             response = groq_client.chat.completions.create(
-                model="llama3-8b-8192",
+                model=GROQ_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"}
             )
