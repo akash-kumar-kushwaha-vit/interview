@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
 import ReportCard from "../components/ReportCard";
@@ -7,6 +7,8 @@ import "../styles/ReportPage.css";
 
 export default function ReportPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const assignmentId = new URLSearchParams(location.search).get("assignment");
   const {
     backendUrl,
     history,
@@ -66,10 +68,19 @@ export default function ReportPage() {
             critiques: technicalCritiques || [],
             results: questionResults || [],
             report: res.data.executive_summary?.performance || "Session completed successfully."
+          }, {
+            headers: { Authorization: `Bearer ${user.access_token || ""}` },
           });
         } catch (saveErr) {
           console.error("Failed to save session context to history:", saveErr);
         }
+      }
+      if (assignmentId && user?.access_token) {
+        await axios.post(
+          `${backendUrl}/api/workspaces/assignments/${assignmentId}/submit`,
+          { submission: res.data },
+          { headers: { Authorization: `Bearer ${user.access_token}` } },
+        );
       }
     } catch (err) {
       console.error("Report error:", err);

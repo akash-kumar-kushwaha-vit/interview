@@ -209,6 +209,106 @@ npm run dev
 The frontend usually runs on:
 - http://localhost:5173
 
+## Candidate and company workspaces
+
+The entry page offers separate candidate and company sign-in routes. Accounts can be
+created with email and password or signed in with Google. The backend decides the
+role after authentication; visiting the company sign-in page does not grant recruiter
+access. A candidate can explicitly create a new company workspace, or join an existing
+one using a one-time invitation generated from its Company dashboard.
+
+Set `GOOGLE_CLIENT_ID` in the backend environment and `VITE_GOOGLE_CLIENT_ID` in
+`frontend/.env.local` to the same Google Identity Services client ID when enabling
+Google sign-in. Password authentication remains available without Google credentials.
+The backend verifies Google credentials with Google's token verification endpoint.
+
+Workspace data uses an additive SQLite database at `backend/db_data/workspaces.sqlite3`.
+On startup, existing `backend/db_data/users/*/profile.json` accounts are imported as
+candidate accounts if they are not already present. Existing profile and session files
+are not rewritten by the migration. The database creates company, assessment,
+invitation, and assignment tables and adds submission storage when upgrading an earlier
+workspace database. A local signing key is created at
+`backend/db_data/.workspace_auth_secret`; keep both generated files out of source
+control and preserve the key across deployments so existing sessions remain valid.
+
+Useful routes:
+- `/` - choose a workspace
+- `/candidate/login` and `/company/login` - shared sign-in UI with workspace-specific copy
+- `/candidate` - assigned tests
+- `/company` - company assessments and invitations
+- `/company/setup` - create a new company workspace
+
+Run the backend and frontend using the setup commands above. Backend workspace API
+checks can be run with `cd interview/backend && .venv\Scripts\python -m unittest -v test_workspaces`.
+The frontend production bundle can be checked with `cd interview/frontend && npm run build`.
+
+## Coding assessments
+
+Company drafts can be opened from the Company dashboard to configure test details,
+Python questions, sample and hidden test cases, and recruiter-only reference solutions.
+Publishing validates each reference solution against every case. Assignments pin the
+published version so later draft edits cannot change an attempt. Candidate runs use
+visible sample cases or custom stdin; submission grades saved answers against hidden
+cases and can be reviewed from **Review submissions** in the Company workspace.
+
+Candidate and reference programs use this execution contract:
+
+- Read input from stdin and write output to stdout.
+- CRLF and CR line endings are normalized to LF before comparison. Spaces and trailing
+  newlines remain significant.
+- The isolated runner enforces a 3-second execution limit, 256 MiB container memory,
+  half a CPU core, 32 processes, no network, a read-only root filesystem, and a 64 KiB
+  limit on each output stream. Syntax errors, runtime errors, timeouts, output limits,
+  wrong answers, and runner outages are reported separately.
+- Candidate code runs only in ephemeral Docker sandbox containers, never in the FastAPI
+  process. The runner service requires access to the Docker socket; keep it on a trusted
+  host and do not expose its port publicly.
+
+Run Docker Desktop with the Linux container engine enabled. In a PowerShell window at
+the repository root, set a private key and start the isolated runner:
+
+```powershell
+$env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
+docker compose -f backend/runner/compose.yaml up --build
+```
+
+In a second PowerShell window, use the same key when starting FastAPI:
+
+```powershell
+$env:RUNNER_URL = "http://127.0.0.1:8090"
+$env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
+Set-Location backend
+.\.venv\Scripts\python.exe main.py
+```
+
+The runner builds `intelliview-python-sandbox:latest` on startup if the sandbox image
+does not exist. The runner API listens on localhost port 8090. If Docker is stopped or
+the runner environment is missing, Run and Publish report an actionable unavailable
+state; answer autosaves remain stored and submission is not finalized or assigned zero
+marks. Python 3 is the only language currently offered for these assessments.
+
+The SQLite upgrade is additive: it adds assessment instructions/language/version
+metadata, immutable published snapshots, coding questions/test cases, attempt timers
+and scores, and per-question saved answers. Existing accounts, interviews, assessment
+rows, and legacy assignments are preserved. Legacy published assessments without a
+coding version cannot be newly assigned as coding assessments; create a new draft,
+add coding questions, then publish it. Assignments require an existing candidate
+account matching the supplied email address.
+
+Run workspace and coding API tests with:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m unittest -v test_workspaces test_coding_assessments
+```
+
+Build the frontend with:
+
+```powershell
+Set-Location frontend
+npm run build
+```
+
 ---
 
 ## Typical flow of the app

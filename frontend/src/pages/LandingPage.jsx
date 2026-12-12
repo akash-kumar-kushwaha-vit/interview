@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
 import ResumePreview from "../components/ResumePreview";
@@ -27,7 +27,6 @@ export default function LandingPage() {
     setLmStudioUrl,
     reset,
     user,
-    setUser,
     logout,
   } = useInterview();
 
@@ -45,17 +44,19 @@ export default function LandingPage() {
   };
 
   // --- LOAD HISTORICAL PERFORMANCES ---
-  const loadHistory = async (email) => {
+  const loadHistory = useCallback(async (email) => {
     setLoadingHistory(true);
     try {
-      const res = await axios.get(`${backendUrl}/api/auth/history/${email}`);
+      const res = await axios.get(`${backendUrl}/api/auth/history/${email}`, {
+        headers: { Authorization: `Bearer ${user?.access_token || ""}` },
+      });
       setHistoryList(res.data);
     } catch (err) {
       console.error("Failed to load user history:", err);
     } finally {
       setLoadingHistory(false);
     }
-  };
+  }, [backendUrl, user?.access_token]);
 
   useEffect(() => {
     if (user?.email) {
@@ -63,88 +64,8 @@ export default function LandingPage() {
     } else {
       setHistoryList([]);
     }
-  }, [user]);
+  }, [user, loadHistory]);
 
-  // Decode JWT payload on frontend safely
-  const decodeJwt = (token) => {
-    try {
-      const base64Url = token.split(".")[1];
-      const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-      const jsonPayload = decodeURIComponent(
-        window
-          .atob(base64)
-          .split("")
-          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-          .join("")
-      );
-      return JSON.parse(jsonPayload);
-    } catch (e) {
-      console.error("JWT Decode error:", e);
-      return null;
-    }
-  };
-
-  const handleGoogleLoginResponse = async (response) => {
-    const cred = response.credential;
-    const decoded = decodeJwt(cred);
-    if (!decoded) return;
-
-    try {
-      const res = await axios.post(`${backendUrl}/api/auth/google-login`, {
-        credential: cred,
-      });
-      if (res.data.status === "success") {
-        const loggedUser = {
-          ...res.data.user,
-          token: cred,
-        };
-        setUser(loggedUser);
-        localStorage.setItem("openmock_user", JSON.stringify(loggedUser));
-      }
-    } catch (err) {
-      console.error("Login endpoint failure:", err);
-      alert("Failed to authenticate with backend Google login.");
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    const initGoogle = () => {
-      if (window.google && !user && active) {
-        try {
-          if (!window.googleInitialized) {
-            window.google.accounts.id.initialize({
-              client_id:
-                import.meta.env.VITE_GOOGLE_CLIENT_ID || "680084462648-qaotu4g5h8io3helueo15l4ks1gque44.apps.googleusercontent.com",
-              callback: handleGoogleLoginResponse,
-            });
-            window.googleInitialized = true;
-          }
-          const btnElem = document.getElementById("google-signin-btn");
-          if (btnElem) {
-            window.google.accounts.id.renderButton(
-              btnElem,
-              { theme: "outline", size: "large", width: "100%", shape: "pill" }
-            );
-          }
-        } catch (e) {
-          console.warn("Google Sign-In initialization warning:", e);
-        }
-      }
-    };
-
-    if (window.google) {
-      initGoogle();
-    } else {
-      const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-      if (script) {
-        script.onload = initGoogle;
-      }
-    }
-    return () => {
-      active = false;
-    };
-  }, [user]);
 
   // --- RESUME UPLOAD LOGIC (RAG) ---
   const handleFileUpload = async (e) => {
@@ -204,7 +125,7 @@ export default function LandingPage() {
     setStarting(true);
 
     setTimeout(() => {
-      navigate("/interview");
+      navigate(`/interview${window.location.search}`);
     }, 800);
   };
 
@@ -228,7 +149,7 @@ export default function LandingPage() {
               <button className="btn-signout" onClick={logout}>Sign Out</button>
             </div>
           ) : (
-            <div id="google-signin-btn" style={{ minWidth: "150px" }}></div>
+            <Link className="btn-signout" to="/candidate/login">Sign in</Link>
           )}
         </div>
       </nav>
@@ -268,6 +189,7 @@ export default function LandingPage() {
               </div>
             </div>
           )}
+          {user && loadingHistory && <p className="input-hint">Loading interview history…</p>}
         </div>
 
         <div className="hero-right">

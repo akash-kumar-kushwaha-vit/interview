@@ -1,6 +1,8 @@
 # Credentials & Secrets
 .env
 .env.local
+db_data/workspaces.sqlite3
+db_data/.workspace_auth_secret
 
 # Python caches
 __pycache__/

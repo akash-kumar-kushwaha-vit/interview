@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field
+from typing import Dict, List, Literal, Optional
 
 class Message(BaseModel):
     role: str
@@ -50,6 +50,75 @@ class CodeSubmitRequest(BaseModel):
 
 class AuthRequest(BaseModel):
     credential: str
+
+class PasswordAuthRequest(BaseModel):
+    email: str
+    password: str
+
+class RegisterRequest(BaseModel):
+    email: str
+    name: str
+    password: str
+
+class CompanyRequest(BaseModel):
+    name: str
+
+class InvitationRequest(BaseModel):
+    token: str
+
+class AssessmentCreateRequest(BaseModel):
+    title: str
+    description: str
+    duration_minutes: Optional[int] = None
+
+class AssessmentUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    duration_minutes: Optional[int] = None
+
+class AssignmentCreateRequest(BaseModel):
+    candidate_email: str
+
+class AssignmentSubmissionRequest(BaseModel):
+    submission: Optional[dict] = None
+
+class CodingTestCaseInput(BaseModel):
+    id: Optional[str] = None
+    visibility: Literal["sample", "hidden"]
+    input_text: str
+    expected_output: str
+
+class CodingQuestionInput(BaseModel):
+    id: Optional[str] = None
+    position: int
+    title: str
+    statement: str
+    input_format: str = ""
+    output_format: str = ""
+    constraints: str = ""
+    starter_code: str = ""
+    reference_solution: str = ""
+    marks: int = 100
+    test_cases: List[CodingTestCaseInput] = Field(default_factory=list)
+
+class AssessmentBuilderUpdateRequest(BaseModel):
+    title: str
+    instructions: str
+    duration_minutes: int
+    language: Literal["python"] = "python"
+    questions: List[CodingQuestionInput] = Field(default_factory=list)
+
+class CodingAnswerUpdateRequest(BaseModel):
+    code: str
+
+class CodingRunRequest(BaseModel):
+    question_id: str
+    code: str
+    mode: Literal["samples", "custom"] = "samples"
+    custom_input: str = ""
+
+class CodingSubmitRequest(BaseModel):
+    answers: Dict[str, str] = Field(default_factory=dict)
 
 class SaveSessionRequest(BaseModel):
     user_email: str

@@ -5,7 +5,7 @@ from typing import Optional
 
 # --- Route Imports ---
 # Make sure these files exist in your 'routes' folder
-from routes import interview, technical, report, voice, auth
+from routes import interview, technical, report, voice, auth, workspaces, coding_assessments
 
 # --- RAG Module Imports ---
 from modules.rag.file_processor import FileProcessor
@@ -136,6 +136,8 @@ app.include_router(technical.router, prefix="/api/technical", tags=["Technical"]
 app.include_router(report.router, prefix="/api/report", tags=["Report"])
 app.include_router(voice.router, prefix="/api/voice", tags=["Voice"])
 app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
+app.include_router(workspaces.router, prefix="/api/workspaces", tags=["Workspaces"])
+app.include_router(coding_assessments.router, prefix="/api/workspaces", tags=["Coding assessments"])
 
 import os
 

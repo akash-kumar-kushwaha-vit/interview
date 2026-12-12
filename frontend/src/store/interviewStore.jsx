@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 
 const InterviewContext = createContext(null);
 
@@ -49,10 +49,10 @@ export const InterviewProvider = ({ children }) => {
     });
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem("openmock_user");
     setUser(null);
-  };
+  }, []);
 
   const reset = () => {
     setHistory([]);

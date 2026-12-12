@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
 import ChatMessage from "../components/ChatMessage";
@@ -9,6 +9,7 @@ import "../styles/InterviewPage.css";
 
 export default function InterviewPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const {
     interviewType,
     currentQuestionId,
@@ -123,7 +124,7 @@ export default function InterviewPage() {
         if (prev <= 0) {
           clearInterval(timerRef.current);
           alert("Time is up! Redirecting to your report.");
-          navigate("/report");
+          navigate(`/report${location.search}`);
           return 0;
         }
         return prev - 1;
@@ -131,7 +132,7 @@ export default function InterviewPage() {
     }, 1000);
 
     return () => clearInterval(timerRef.current);
-  }, [initialized, navigate]);
+  }, [initialized, navigate, location.search]);
 
   const formatTime = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -240,7 +241,7 @@ export default function InterviewPage() {
         "Ready to wrap up? This will generate your final report with NLP analysis.",
       )
     ) {
-      navigate("/report");
+      navigate(`/report${location.search}`);
     }
   };
 

@@ -1,0 +1,22 @@
+services:
+  coding-runner:
+    build:
+      context: .
+      dockerfile: service/Dockerfile
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      RUNNER_API_KEY: ${RUNNER_API_KEY:?Set RUNNER_API_KEY before starting the runner}
+      SANDBOX_IMAGE: intelliview-python-sandbox:latest
+      SANDBOX_CONTEXT: /app/sandbox
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 384m

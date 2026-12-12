@@ -1,0 +1,44 @@
+[
+  {
+    "id": "sess_1796374694088",
+    "timestamp": 1796374694.088084,
+    "session_type": "hr",
+    "history": [
+      {
+        "role": "assistant",
+        "content": "Can you walk me through a specific situation where you had to deliver a full\u2011stack feature under a tight deadline\u2014what was the challenge, what actions did you take, and what was the outcome?"
+      }
+    ],
+    "critiques": [],
+    "results": [],
+    "report": "Candidate showed strong technical grasp but lacked structural depth in behavioral answers."
+  },
+  {
+    "id": "sess_1796374695404",
+    "timestamp": 1796374695.4045563,
+    "session_type": "hr",
+    "history": [
+      {
+        "role": "assistant",
+        "content": "Can you walk me through a specific situation where you had to deliver a full\u2011stack feature under a tight deadline\u2014what was the challenge, what actions did you take, and what was the outcome?"
+      }
+    ],
+    "critiques": [],
+    "results": [],
+    "report": "Candidate showed strong technical grasp but lacked structural depth in behavioral answers."
+  },
+  {
+    "id": "sess_1796374701186",
+    "timestamp": 1796374701.186236,
+    "session_type": "hr",
+    "history": [
+      {
+        "role": "assistant",
+        "content": "Can you walk me through a specific situation where you had to deliver a full\u2011stack feature under a tight deadline\u2014what was the challenge, what actions did you take, and what was the outcome?"
+      }
+    ],
+    "critiques": [],
+    "results": [],
+    "report": "Candidate showed strong technical grasp but lacked structural depth in behavioral answers."
+  }
+]
