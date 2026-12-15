@@ -1,8 +1,30 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 const InterviewContext = createContext(null);
 
 export const InterviewProvider = ({ children }) => {
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem("intelliview_theme");
+      return saved === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try {
+      localStorage.setItem("intelliview_theme", theme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  }, []);
   const [interviewType, setInterviewType] = useState("hr");
   const [currentQuestionId, setCurrentQuestionId] = useState("hr_1");
   const [backendUrl, setBackendUrl] = useState(import.meta.env.VITE_BACKEND_URL || "http://localhost:8000");
@@ -32,6 +54,8 @@ export const InterviewProvider = ({ children }) => {
   const [followUps, setFollowUps] = useState([]);
   const [currentScore, setCurrentScore] = useState(0);
   const [technicalIntroStage, setTechnicalIntroStage] = useState(0);
+  const [isClosedBook, setIsClosedBook] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState(null);
 
   const addMessage = (role, content) => {
     setHistory((prev) => [...prev, { role, content }]);
@@ -52,6 +76,19 @@ export const InterviewProvider = ({ children }) => {
   const logout = useCallback(() => {
     localStorage.removeItem("openmock_user");
     setUser(null);
+    setHistory([]);
+    setTechnicalCritiques([]);
+    setQuestions([]);
+    setCurrentQuestionIdx(0);
+    setQuestionResults([]);
+    setPhase("intro");
+    setTechnicalPhase("coding");
+    setSubmittedCode("");
+    setFollowUps([]);
+    setCurrentScore(0);
+    setTechnicalIntroStage(0);
+    setIsClosedBook(false);
+    setActiveSessionId(null);
   }, []);
 
   const reset = () => {
@@ -83,6 +120,7 @@ export const InterviewProvider = ({ children }) => {
         addMessage,
         setHistory,
         technicalCritiques,
+        setTechnicalCritiques,
         addCritique,
         jobRole,
         setJobRole,
@@ -108,6 +146,13 @@ export const InterviewProvider = ({ children }) => {
         setCurrentScore,
         technicalIntroStage,
         setTechnicalIntroStage,
+        isClosedBook,
+        setIsClosedBook,
+        activeSessionId,
+        setActiveSessionId,
+        theme,
+        setTheme,
+        toggleTheme,
         reset,
       }}
     >
@@ -116,4 +161,5 @@ export const InterviewProvider = ({ children }) => {
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useInterview = () => useContext(InterviewContext);

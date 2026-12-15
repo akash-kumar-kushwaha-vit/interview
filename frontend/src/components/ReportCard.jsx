@@ -3,6 +3,15 @@ import { useInterview } from "../store/interviewStore";
 import "../styles/ReportCard.css";
 
 const ProgressBar = ({ label, score }) => {
+  if (typeof score !== "number" || !Number.isFinite(score)) {
+    return (
+      <div className="report-bar-row">
+        <span className="bar-label">{label}</span>
+        <span className="bar-visual">Not provided by evaluator</span>
+      </div>
+    );
+  }
+
   const totalBlocks = 10;
   const activeBlocks = Math.round(score / 10);
   const bar = "█".repeat(activeBlocks) + "░".repeat(totalBlocks - activeBlocks);
@@ -18,8 +27,13 @@ const ProgressBar = ({ label, score }) => {
 };
 
 export default function ReportCard({ data }) {
-  if (!data) return null;
   const { questionResults, interviewType } = useInterview();
+  if (!data) return null;
+
+  const effectiveType = data.interview_type || interviewType;
+  const effectiveResults = Array.isArray(data.question_results) && data.question_results.length > 0
+    ? data.question_results
+    : questionResults;
 
   return (
     <div className="report-card-main">
@@ -68,25 +82,25 @@ export default function ReportCard({ data }) {
         <div className="rag-eval-grid">
           <div className="rag-box success">
             <strong>✔ Concepts Covered</strong>
-            <p>{data.rag_evaluation.covered.join(", ")}</p>
+            <p>{data.rag_evaluation.covered.length ? data.rag_evaluation.covered.join(", ") : "No evaluation provided."}</p>
           </div>
           <div className="rag-box danger">
             <strong>❌ Missing Concepts</strong>
-            <p>{data.rag_evaluation.missing.join(", ")}</p>
+            <p>{data.rag_evaluation.missing.length ? data.rag_evaluation.missing.join(", ") : "No evaluation provided."}</p>
           </div>
           <div className="rag-box warning">
             <strong>⚠ Partial Understanding</strong>
-            <p>{data.rag_evaluation.partial.join(", ")}</p>
+            <p>{data.rag_evaluation.partial.length ? data.rag_evaluation.partial.join(", ") : "No evaluation provided."}</p>
           </div>
         </div>
       </section>
 
       {/* 4. PROGRESSIVE CODING ROUND DETAILS */}
-      {interviewType === "technical" && questionResults && questionResults.length > 0 && (
+      {effectiveType === "technical" && effectiveResults && effectiveResults.length > 0 && (
         <section className="report-section">
           <h3 className="section-title">💻 4. Technical Coding Round Details</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: "16px", marginTop: "12px" }}>
-            {questionResults.map((res, idx) => {
+            {effectiveResults.map((res, idx) => {
               if (!res) return null;
               const statusColor =
                 res.verdict === "PASS"
@@ -133,6 +147,7 @@ export default function ReportCard({ data }) {
           <div className="imp-col">
             <h4>Technical</h4>
             <ul>
+              {data.improvement_plan.technical.length === 0 && <li>No technical recommendations provided.</li>}
               {data.improvement_plan.technical.map((item, i) => (
                 <li key={i}>{item}</li>
               ))}
@@ -141,6 +156,7 @@ export default function ReportCard({ data }) {
           <div className="imp-col">
             <h4>Actionable Next Steps</h4>
             <ol>
+              {data.improvement_plan.steps.length === 0 && <li>No next steps provided.</li>}
               {data.improvement_plan.steps.map((item, i) => (
                 <li key={i}>{item}</li>
               ))}
@@ -153,9 +169,7 @@ export default function ReportCard({ data }) {
         <div className="final-decision-badge">
           Decision: {data.executive_summary.final_recommendation}
         </div>
-        <p className="impact-statement">
-          "Evaluated with 94% AI Confidence Score"
-        </p>
+        <p className="impact-statement">No AI confidence score was provided by the evaluator.</p>
       </footer>
     </div>
   );

@@ -1,56 +1,78 @@
-import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
 import ReportCard from "../components/ReportCard";
+import ThemeToggle from "../components/ThemeToggle";
 import "../styles/ReportPage.css";
 
 export default function ReportPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const assignmentId = new URLSearchParams(location.search).get("assignment");
+  const params = new URLSearchParams(location.search);
+  const assignmentId = params.get("assignment");
+  const sessionId = params.get("session");
+  const isViewOnly = params.get("view") === "1";
+
   const {
     backendUrl,
     history,
     technicalCritiques,
     questionResults,
+    jobRole,
     reset,
     interviewType,
     user,
+    setActiveSessionId,
   } = useInterview();
 
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    // Safety: Redirect if no history exists
-    if (!history || history.length === 0) {
-      navigate("/");
-      return;
-    }
-    generateReport();
-  }, []);
-
-  const generateReport = async () => {
+  const generateReport = useCallback(async () => {
     setLoading(true);
     setError("");
 
     try {
-      // session_live matches the dynamic route in main.py
-      const sessionId = "session_live";
+      if (sessionId) {
+        if (!user?.access_token) {
+          setError("Please sign in to view your final interview report.");
+          setLoading(false);
+          return;
+        }
+        const headers = { Authorization: `Bearer ${user.access_token}` };
+        const res = isViewOnly
+          ? await axios.get(`${backendUrl}/api/interview/reports/${sessionId}`, { headers })
+          : await axios.post(`${backendUrl}/api/interview/sessions/${sessionId}/complete`, {}, { headers });
 
-      // We use GET to match the @app.get in your updated main.py
-      const res = await axios.get(
-        `${backendUrl}/api/report/generate/${sessionId}`,
-        {
-          params: {
-            interview_type: interviewType,
-            // We pass context for the NLP engine to process
-            has_critiques: technicalCritiques && technicalCritiques.length > 0,
-          },
-        },
-      );
+        if (!res.data?.report) {
+          throw new Error("Final report data was not returned by the server.");
+        }
+        setReportData(res.data.report);
+        setActiveSessionId(null);
+
+        if (assignmentId && !isViewOnly) {
+          try {
+            await axios.post(
+              `${backendUrl}/api/workspaces/assignments/${assignmentId}/submit`,
+              { submission: res.data.report },
+              { headers },
+            );
+          } catch {
+            // Assignment endpoint may not exist for practice interviews
+          }
+        }
+        return;
+      }
+
+      const res = await axios.post(`${backendUrl}/api/report/generate-final-report`, {
+        interview_type: interviewType,
+        job_role: jobRole || "Software Engineer",
+        transcript: history,
+        technical_critiques: technicalCritiques || [],
+        question_results: questionResults || [],
+      });
 
       if (!res.data) {
         throw new Error("Invalid response from backend");
@@ -58,8 +80,7 @@ export default function ReportPage() {
 
       setReportData(res.data);
 
-      // Persist session performance if user is logged in
-      if (user?.email) {
+      if (user?.email && user?.access_token) {
         try {
           await axios.post(`${backendUrl}/api/auth/save-session`, {
             user_email: user.email,
@@ -67,12 +88,12 @@ export default function ReportPage() {
             history: history,
             critiques: technicalCritiques || [],
             results: questionResults || [],
-            report: res.data.executive_summary?.performance || "Session completed successfully."
+            report: res.data.executive_summary?.performance || res.data.summary || "Session completed successfully.",
           }, {
-            headers: { Authorization: `Bearer ${user.access_token || ""}` },
+            headers: { Authorization: `Bearer ${user.access_token}` },
           });
-        } catch (saveErr) {
-          console.error("Failed to save session context to history:", saveErr);
+        } catch {
+          // Non-fatal fallback
         }
       }
       if (assignmentId && user?.access_token) {
@@ -83,21 +104,43 @@ export default function ReportPage() {
         );
       }
     } catch (err) {
-      console.error("Report error:", err);
       setError(
-        err.response?.data?.detail ||
-          err.message ||
-          "Failed to generate report. Check backend console for 404/500 errors.",
+        err.response?.data?.detail
+        || err.message
+        || "Failed to load report. Please retry.",
       );
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    sessionId,
+    isViewOnly,
+    assignmentId,
+    backendUrl,
+    history,
+    interviewType,
+    jobRole,
+    questionResults,
+    technicalCritiques,
+    user,
+    setActiveSessionId,
+  ]);
+
+  useEffect(() => {
+    if (!sessionId && (!history || history.length === 0)) {
+      navigate("/");
+      return;
+    }
+    generateReport();
+  }, [generateReport, history, navigate, sessionId]);
 
   const handleRestart = () => {
+    setActiveSessionId(null);
     reset();
-    navigate("/");
+    navigate("/practice");
   };
+
+  const displayType = reportData?.interview_type || interviewType;
 
   return (
     <div className="report-page">
@@ -107,31 +150,42 @@ export default function ReportPage() {
       <div className="report-layout">
         <header className="report-header">
           <div className="logo">
-            <span className="logo-icon">⚡</span> OpenMock AI
+            <span className="logo-icon">⚡</span> IntelliView Pro
           </div>
-          <h2>Session Complete</h2>
+          <h2>{isViewOnly ? "Final Interview Report" : "Session Complete"}</h2>
           <p className="report-type">
-            {interviewType === "hr" ? "👤 HR Round" : "💻 Technical Round"}
+            {displayType === "hr" ? "👤 HR Round" : "💻 Technical Round"}
+            {reportData?.job_role ? ` · ${reportData.job_role}` : ""}
+            {reportData?.is_closed_book ? ` · Closed-book warnings: ${reportData.tab_warning_count ?? 0}` : ""}
           </p>
-          <button className="btn-ghost" onClick={handleRestart}>
-            ← New Session
-          </button>
+          <div className="report-actions">
+            <ThemeToggle />
+            {user?.role === "candidate" && (
+              <Link className="btn-ghost" to="/candidate/reports">
+                Report History
+              </Link>
+            )}
+            <button type="button" className="btn-ghost" onClick={handleRestart}>
+              ← New Session
+            </button>
+          </div>
         </header>
 
         {loading && (
-          <div className="report-loading">
+          <div className="report-loading" role="status">
             <div className="spinner-large" />
-            <p>Analyzing transcript and RAG metadata...</p>
+            <p>Preparing your final evaluation report...</p>
           </div>
         )}
 
         {error && (
-          <div className="report-error">
+          <div className="report-error" role="alert">
             <p>{error}</p>
             <button
+              type="button"
               className="btn-primary"
               onClick={generateReport}
-              style={{ marginTop: "20px" }}
+              style={{ marginTop: "20px", maxWidth: "220px" }}
             >
               Retry
             </button>
@@ -140,14 +194,18 @@ export default function ReportPage() {
 
         {!loading && !error && reportData && (
           <div className="report-content">
-            {/* The professional dashboard component */}
             <ReportCard data={reportData} />
 
             <div className="report-actions">
-              <button className="btn-primary" onClick={() => window.print()}>
+              <button type="button" className="btn-primary" onClick={() => window.print()}>
                 🖨️ Print Report
               </button>
-              <button className="btn-ghost" onClick={handleRestart}>
+              {user?.role === "candidate" && (
+                <Link className="btn-ghost" to="/candidate/reports">
+                  View Report History
+                </Link>
+              )}
+              <button type="button" className="btn-ghost" onClick={handleRestart}>
                 🔄 Start Over
               </button>
             </div>

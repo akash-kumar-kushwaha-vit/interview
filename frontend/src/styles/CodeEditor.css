@@ -42,6 +42,16 @@
     line-height: 1.65;
 }
 
+.editor-wrapper .code-editor-surface {
+    width: 100%;
+    min-width: 0;
+    min-height: 260px;
+}
+
+.editor-wrapper .code-editor-surface .cm-editor {
+    min-height: 260px;
+}
+
 .line-numbers {
     padding: 14px 10px 14px 14px;
     background: rgba(0, 0, 0, 0.2);

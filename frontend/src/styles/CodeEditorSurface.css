@@ -1,0 +1,59 @@
+.code-editor-surface,
+.code-editor-surface .cm-editor {
+  height: 100%;
+  min-height: 260px;
+}
+
+.code-editor-surface .cm-editor {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font: 13px/1.65 var(--mono);
+}
+
+.code-editor-surface .cm-scroller {
+  overflow: auto;
+  font-family: var(--mono);
+  line-height: 1.65;
+}
+
+.code-editor-surface .cm-gutters {
+  border-right: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.code-editor-surface .cm-activeLineGutter,
+.code-editor-surface .cm-activeLine {
+  background: var(--accent-soft);
+}
+
+.code-editor-surface .cm-focused {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.editor-pane .code-editor-surface {
+  flex: 1;
+  min-height: 265px;
+}
+
+.editor-pane .code-editor-surface .cm-editor {
+  min-height: 265px;
+}
+
+.code-editor-loading {
+  display: grid;
+  min-height: 260px;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.code-editor-load-error {
+  margin: 0;
+  padding: 16px;
+  color: var(--red-text);
+  line-height: 1.5;
+}

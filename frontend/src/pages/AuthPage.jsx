@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
+import ThemeToggle from "../components/ThemeToggle";
 import "../styles/Workspace.css";
 
 export default function AuthPage({ workspace }) {
@@ -10,6 +11,7 @@ export default function AuthPage({ workspace }) {
   const loadingRef = useRef(false);
   const googleSignInRef = useRef(null);
   const isCompany = workspace === "company";
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const [isRegistering, setIsRegistering] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -49,12 +51,11 @@ export default function AuthPage({ workspace }) {
     let active = true;
     const initializeGoogle = () => {
       const button = document.getElementById("workspace-google-button");
-      if (!active || !button || !window.google?.accounts?.id) return;
+      if (!active || !googleClientId || !button || !window.google?.accounts?.id) return;
       window.workspaceGoogleSignIn = (credential) => googleSignInRef.current?.(credential);
       if (!window.workspaceGoogleInitialized) {
         window.google.accounts.id.initialize({
-          client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID
-            || "680084462648-qaotu4g5h8io3helueo15l4ks1gque44.apps.googleusercontent.com",
+          client_id: googleClientId,
           callback: (response) => window.workspaceGoogleSignIn?.(response.credential),
         });
         window.workspaceGoogleInitialized = true;
@@ -74,7 +75,7 @@ export default function AuthPage({ workspace }) {
       active = false;
       script?.removeEventListener("load", initializeGoogle);
     };
-  }, []);
+  }, [googleClientId]);
 
   const validate = () => {
     const errors = {};
@@ -119,6 +120,7 @@ export default function AuthPage({ workspace }) {
           <span className="workspace-brand-mark" aria-hidden="true">IV</span>
           <span>IntelliView Pro</span>
         </Link>
+        <ThemeToggle />
       </header>
       <section className="auth-panel" aria-labelledby="auth-title">
         <Link to="/" className="back-link">← All workspaces</Link>
@@ -203,8 +205,12 @@ export default function AuthPage({ workspace }) {
             {isRegistering ? "Sign in" : "Create an account"}
           </button>
         </p>
-        <div className="auth-divider"><span>or continue with</span></div>
-        <div id="workspace-google-button" className="google-login-button" aria-label="Continue with Google" />
+        {googleClientId && (
+          <>
+            <div className="auth-divider"><span>or continue with</span></div>
+            <div id="workspace-google-button" className="google-login-button" aria-label="Continue with Google" />
+          </>
+        )}
       </section>
     </main>
   );

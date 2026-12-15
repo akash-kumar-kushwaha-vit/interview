@@ -1044,6 +1044,7 @@
 
   .candidate-header-actions {
     justify-content: space-between;
+    gap: 8px;
   }
 
   .candidate-instructions,
@@ -1127,6 +1128,79 @@
 
   .submission-list-row {
     grid-template-columns: 1fr auto;
+  }
+
+  .review-summary > div,
+  .review-question > header > div {
+    min-width: 0;
+  }
+
+  .review-summary .eyebrow,
+  .review-question > header .eyebrow {
+    overflow-wrap: anywhere;
+  }
+
+  :root[data-theme="light"] .coding-page {
+    background: var(--bg);
+  }
+
+  :root[data-theme="light"] .coding-page h1,
+  :root[data-theme="light"] .coding-page h2,
+  :root[data-theme="light"] .coding-page h3,
+  :root[data-theme="light"] .coding-page h4,
+  :root[data-theme="light"] .candidate-problem h2,
+  :root[data-theme="light"] .submission-summary h1 {
+    color: var(--text-heading);
+  }
+
+  :root[data-theme="light"] .coding-pane,
+  :root[data-theme="light"] .builder-panel,
+  :root[data-theme="light"] .preview-question,
+  :root[data-theme="light"] .submission-summary,
+  :root[data-theme="light"] .confirmation-dialog,
+  :root[data-theme="light"] .review-summary,
+  :root[data-theme="light"] .review-question {
+    background: var(--surface-strong);
+  }
+
+  :root[data-theme="light"] .candidate-problem > .preview-whitespace,
+  :root[data-theme="light"] .preview-whitespace,
+  :root[data-theme="light"] .problem-detail p,
+  :root[data-theme="light"] .question-editor .builder-field,
+  :root[data-theme="light"] .practice-mode,
+  :root[data-theme="light"] .custom-input-field,
+  :root[data-theme="light"] .confirmation-dialog > p {
+    color: var(--text-secondary);
+  }
+
+  :root[data-theme="light"] .question-nav-item,
+  :root[data-theme="light"] .builder-step {
+    background: var(--surface);
+  }
+
+  :root[data-theme="light"] .question-nav-item > button,
+  :root[data-theme="light"] .question-switcher button,
+  :root[data-theme="light"] .coding-mobile-tabs button {
+    color: var(--text-secondary);
+  }
+
+  :root[data-theme="light"] .coding-mobile-tabs button.active {
+    color: var(--accent-text);
+  }
+
+  :root[data-theme="light"] .invitation-panel,
+  :root[data-theme="light"] .score-summary {
+    background: var(--accent-soft);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .coding-page *,
+    .coding-page *::before,
+    .coding-page *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   .submission-list-row .btn-ghost {

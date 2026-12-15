@@ -1,6 +1,9 @@
-FROM python:3.12-slim
+FROM node:22-slim
 
-COPY entrypoint.py /opt/intelliview/entrypoint.py
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 g++ openjdk-17-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
 
+COPY entrypoint.js /opt/intelliview/entrypoint.js
 USER 65532:65532
-ENTRYPOINT ["python", "-I", "/opt/intelliview/entrypoint.py"]
+ENTRYPOINT ["node", "/opt/intelliview/entrypoint.js"]

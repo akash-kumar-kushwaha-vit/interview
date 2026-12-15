@@ -59,12 +59,13 @@
 .rag-item.warning { background: rgba(245, 158, 11, 0.1); color: #fbbf24; }
 
 .report-card-main {
-    background: rgba(17, 24, 39, 0.7);
+    background: var(--surface-strong);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 14px;
     padding: 30px;
     margin-top: 20px;
     text-align: left;
+    box-shadow: var(--shadow-card);
 }
 
 .report-section {
@@ -73,7 +74,7 @@
 
 .section-title {
     font-size: 1.1rem;
-    color: var(--accent);
+    color: var(--accent-text);
     margin-bottom: 15px;
     border-bottom: 1px solid var(--border);
     padding-bottom: 8px;
@@ -81,11 +82,13 @@
 }
 
 .summary-inner {
-    background: rgba(0,0,0,0.2);
-    padding: 15px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 16px;
     border-radius: 8px;
     font-size: 0.95rem;
     line-height: 1.6;
+    color: var(--text);
 }
 
 .final-verdict-tag {
@@ -94,14 +97,14 @@
 }
 
 .final-verdict-tag span {
-    color: var(--green);
-    background: rgba(16, 185, 129, 0.1);
+    color: var(--green-text);
+    background: var(--green-soft);
     padding: 4px 10px;
     border-radius: 4px;
 }
 
 .report-bar-row {
-    font-family: 'Courier New', Courier, monospace;
+    font-family: var(--mono);
     display: flex;
     justify-content: space-between;
     margin: 10px 0;
@@ -109,7 +112,7 @@
 }
 
 .bar-visual {
-    color: var(--green);
+    color: var(--green-text);
 }
 
 .rag-eval-grid {
@@ -125,9 +128,9 @@
 }
 
 .rag-box strong { display: block; margin-bottom: 5px; }
-.rag-box.success { background: rgba(16, 185, 129, 0.1); color: #34d399; }
-.rag-box.danger { background: rgba(239, 68, 68, 0.1); color: #f87171; }
-.rag-box.warning { background: rgba(245, 158, 11, 0.1); color: #fbbf24; }
+.rag-box.success { background: var(--green-soft); color: var(--green-text); }
+.rag-box.danger { background: var(--red-soft); color: var(--red-text); }
+.rag-box.warning { background: var(--yellow-soft); color: var(--yellow-text); }
 
 .improvement-grid {
     display: grid;

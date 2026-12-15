@@ -1,12 +1,16 @@
 import { Link } from "react-router-dom";
+import ThemeToggle from "../components/ThemeToggle";
 import "../styles/Workspace.css";
 
 export default function EntryPage() {
   return (
     <main className="workspace-entry">
       <header className="workspace-brand">
-        <span className="workspace-brand-mark" aria-hidden="true">IV</span>
-        <span>IntelliView Pro</span>
+        <Link to="/" className="brand-link">
+          <span className="workspace-brand-mark" aria-hidden="true">IV</span>
+          <span>IntelliView Pro</span>
+        </Link>
+        <ThemeToggle />
       </header>
       <section className="entry-content" aria-labelledby="entry-title">
         <p className="eyebrow">Interview workspace</p>

@@ -1,9 +1,9 @@
-FROM python:3.12-slim
+FROM node:22-slim
 
 WORKDIR /app
-COPY service/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
-COPY service/app.py /app/app.py
+COPY service/package.json /app/package.json
+RUN npm install --omit=dev
+COPY service/app.js /app/app.js
 COPY sandbox /app/sandbox
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8090"]
+CMD ["node", "app.js"]

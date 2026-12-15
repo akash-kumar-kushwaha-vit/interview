@@ -1,0 +1,342 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import test, { after, before } from "node:test";
+
+const port = 18089;
+const baseUrl = `http://127.0.0.1:${port}`;
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "intelliview-test-"));
+let server;
+
+async function api(route, { method = "GET", token, body } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${baseUrl}${route}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json();
+  return { status: response.status, data };
+}
+
+before(async () => {
+  server = spawn(process.execPath, ["src/app.js"], {
+    cwd: new URL("..", import.meta.url),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      INTELLIVIEW_DATA_DIR: tempDataDir,
+      GROQ_API_KEY: "",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let ready = false;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/`);
+      if (response.ok) {
+        ready = true;
+        break;
+      }
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  assert.ok(ready, "Test backend server did not become ready");
+});
+
+after(() => {
+  if (server && !server.killed) server.kill();
+  fs.rmSync(tempDataDir, { recursive: true, force: true });
+});
+
+test("candidate recovery, report history isolation, ownership, and closed-book warnings", async () => {
+  const regA = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Alice Candidate", email: "alice@example.com", password: "Password1234" },
+  });
+  assert.equal(regA.status, 200);
+  const tokenA = regA.data.access_token;
+
+  const regB = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Bob Candidate", email: "bob@example.com", password: "Password1234" },
+  });
+  assert.equal(regB.status, 200);
+  const tokenB = regB.data.access_token;
+
+  // Create an active closed-book technical interview session for Alice
+  const created = await api("/api/interview/sessions", {
+    method: "POST",
+    token: tokenA,
+    body: {
+      interview_type: "technical",
+      job_role: "Backend Engineer",
+      is_closed_book: true,
+    },
+  });
+  assert.equal(created.status, 201);
+  const sessionId = created.data.id;
+  assert.equal(created.data.is_closed_book, true);
+  assert.equal(created.data.closed_book_active, true);
+  assert.equal(created.data.tab_warning_count, 0);
+
+  // Unfinished sessions must NOT appear in Report History
+  const reportsWhileInProgress = await api("/api/interview/reports", { token: tokenA });
+  assert.equal(reportsWhileInProgress.status, 200);
+  assert.deepEqual(reportsWhileInProgress.data, []);
+
+  const authHistoryWhileInProgress = await api("/api/auth/history/alice@example.com", { token: tokenA });
+  assert.equal(authHistoryWhileInProgress.status, 200);
+  assert.deepEqual(authHistoryWhileInProgress.data, []);
+
+  const reportPremature = await api(`/api/interview/reports/${sessionId}`, { token: tokenA });
+  assert.equal(reportPremature.status, 404);
+
+  // Autosave answer draft and code draft + update interview state
+  const stateSave = await api(`/api/interview/sessions/${sessionId}/state`, {
+    method: "PUT",
+    token: tokenA,
+    body: {
+      phase: "quiz",
+      technical_phase: "coding",
+      current_question_idx: 0,
+      questions: ["Two Sum problem", "Pending...", "Pending..."],
+      history: [
+        { role: "assistant", content: "Welcome! Let's solve Two Sum." },
+      ],
+    },
+  });
+  assert.equal(stateSave.status, 200);
+
+  const draftSave = await api(`/api/interview/sessions/${sessionId}/draft`, {
+    method: "PUT",
+    token: tokenA,
+    body: {
+      answer_draft: "I will use a hash map for O(n) lookup.",
+      code_draft: "def twoSum(nums, target):\n    seen = {}\n",
+      code_language: "python",
+      question_key: "q_0",
+      remaining_seconds: 1710,
+    },
+  });
+  assert.equal(draftSave.status, 200);
+
+  // Resume session restores latest answer, code draft, question, and phase
+  const resumed = await api(`/api/interview/sessions/${sessionId}`, { token: tokenA });
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.data.phase, "quiz");
+  assert.equal(resumed.data.technical_phase, "coding");
+  assert.equal(resumed.data.questions[0], "Two Sum problem");
+  assert.equal(resumed.data.answer_draft, "I will use a hash map for O(n) lookup.");
+  assert.equal(resumed.data.code_drafts.q_0, "def twoSum(nums, target):\n    seen = {}\n");
+  assert.equal(resumed.data.remaining_seconds, 1710);
+
+  // Ownership checks: Bob cannot access or modify Alice's session or history
+  assert.equal((await api(`/api/interview/sessions/${sessionId}`, { token: tokenB })).status, 403);
+  assert.equal((await api(`/api/interview/sessions/${sessionId}/draft`, { method: "PUT", token: tokenB, body: { answer_draft: "hack" } })).status, 403);
+  assert.equal((await api(`/api/interview/sessions/${sessionId}/state`, { method: "PUT", token: tokenB, body: { phase: "done" } })).status, 403);
+  assert.equal((await api(`/api/interview/sessions/${sessionId}/tab-warnings`, { method: "POST", token: tokenB, body: { event_id: "x", hidden_duration_ms: 15000 } })).status, 403);
+  assert.equal((await api(`/api/interview/sessions/${sessionId}/complete`, { method: "POST", token: tokenB })).status, 403);
+  assert.equal((await api("/api/auth/history/alice@example.com", { token: tokenB })).status, 403);
+
+  // Closed-book tab-switch warnings
+  // <= 10s must NOT record a warning
+  const underThreshold = await api(`/api/interview/sessions/${sessionId}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-short", hidden_duration_ms: 10000 },
+  });
+  assert.equal(underThreshold.status, 422);
+
+  // > 10s records exactly one warning
+  const firstWarning = await api(`/api/interview/sessions/${sessionId}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-1", hidden_duration_ms: 11200 },
+  });
+  assert.equal(firstWarning.status, 200);
+  assert.equal(firstWarning.data.warning_count, 1);
+  assert.equal(firstWarning.data.recorded, true);
+  assert.equal(firstWarning.data.duplicate, false);
+
+  // Retrying the same event_id is idempotent and does NOT inflate warning_count
+  const duplicateRetry = await api(`/api/interview/sessions/${sessionId}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-1", hidden_duration_ms: 11200 },
+  });
+  assert.equal(duplicateRetry.status, 200);
+  assert.equal(duplicateRetry.data.warning_count, 1);
+  assert.equal(duplicateRetry.data.recorded, false);
+  assert.equal(duplicateRetry.data.duplicate, true);
+
+  // A separate episode increments warning_count to 2
+  const secondWarning = await api(`/api/interview/sessions/${sessionId}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-2", hidden_duration_ms: 14500 },
+  });
+  assert.equal(secondWarning.status, 200);
+  assert.equal(secondWarning.data.warning_count, 2);
+  assert.equal(secondWarning.data.recorded, true);
+
+  // Without an AI provider, completion must fail safely and keep the session recoverable.
+  const completionAttempt = await api(`/api/interview/sessions/${sessionId}/complete`, {
+    method: "POST",
+    token: tokenA,
+  });
+  assert.equal(completionAttempt.status, 503);
+  assert.match(completionAttempt.data.detail, /temporarily unavailable/i);
+
+  const reportsAfterFailedCompletion = await api("/api/interview/reports", { token: tokenA });
+  assert.equal(reportsAfterFailedCompletion.status, 200);
+  assert.deepEqual(reportsAfterFailedCompletion.data, []);
+
+  // Seed a completed report so the remaining history/ownership assertions do not depend on AI credentials.
+  const previousDataDir = process.env.INTELLIVIEW_DATA_DIR;
+  process.env.INTELLIVIEW_DATA_DIR = tempDataDir;
+  const fixtureReport = {
+    overall_score: 84,
+    summary: "Completed test report.",
+    strengths: ["Clear reasoning"],
+    weaknesses: ["Could explain complexity"],
+    tab_warning_count: 2,
+  };
+  try {
+    const { connectDatabase } = await import("../src/db.js");
+    const fixtureDb = connectDatabase();
+    try {
+      fixtureDb.prepare(`
+        UPDATE interview_sessions
+        SET status = 'completed', phase = 'done', technical_phase = 'done',
+            closed_book_active = 0, completed_at = ?, report_summary_json = ?
+        WHERE id = ?
+      `).run(Math.floor(Date.now() / 1000), JSON.stringify(fixtureReport), sessionId);
+    } finally {
+      fixtureDb.close();
+    }
+  } finally {
+    if (previousDataDir === undefined) delete process.env.INTELLIVIEW_DATA_DIR;
+    else process.env.INTELLIVIEW_DATA_DIR = previousDataDir;
+  }
+
+  // After completion, warnings and draft writes are rejected (stale/ended session)
+  const postCompleteWarning = await api(`/api/interview/sessions/${sessionId}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-3", hidden_duration_ms: 12000 },
+  });
+  assert.equal(postCompleteWarning.status, 409);
+
+  const postCompleteDraft = await api(`/api/interview/sessions/${sessionId}/draft`, {
+    method: "PUT",
+    token: tokenA,
+    body: { answer_draft: "late edit" },
+  });
+  assert.equal(postCompleteDraft.status, 409);
+
+  // Create a second unfinished session to verify only completed reports appear in Report History
+  const secondUnfinished = await api("/api/interview/sessions", {
+    method: "POST",
+    token: tokenA,
+    body: { interview_type: "hr", job_role: "Product Manager", is_closed_book: false },
+  });
+  assert.equal(secondUnfinished.status, 201);
+
+  // Standard non-closed-book session must reject tab-switch warnings
+  const nonClosedBookWarn = await api(`/api/interview/sessions/${secondUnfinished.data.id}/tab-warnings`, {
+    method: "POST",
+    token: tokenA,
+    body: { event_id: "ep-non-cb", hidden_duration_ms: 15000 },
+  });
+  assert.equal(nonClosedBookWarn.status, 409);
+
+  // Report history contains ONLY completed final report, with NO raw answers/drafts/history
+  const reportsList = await api("/api/interview/reports", { token: tokenA });
+  assert.equal(reportsList.status, 200);
+  assert.equal(reportsList.data.length, 1);
+  assert.equal(reportsList.data[0].id, sessionId);
+  assert.equal(reportsList.data[0].tab_warning_count, 2);
+  assert.equal(reportsList.data[0].history, undefined);
+  assert.equal(reportsList.data[0].answer_draft, undefined);
+  assert.equal(reportsList.data[0].code_draft, undefined);
+  assert.equal(reportsList.data[0].code_drafts, undefined);
+  assert.equal(reportsList.data[0].critiques, undefined);
+
+  // Bob cannot view Alice's completed report either
+  const bobReportAccess = await api(`/api/interview/reports/${sessionId}`, { token: tokenB });
+  assert.equal(bobReportAccess.status, 403);
+
+  // Existing report & technical endpoints remain compatible
+  const legacyReport = await api("/api/report/generate/session_live?interview_type=technical");
+  assert.equal(legacyReport.status, 410);
+
+  const nextQuestion = await api("/api/technical/next-question", {
+    method: "POST",
+    body: { job_role: "Backend Engineer", previous_difficulty: "easy" },
+  });
+  assert.equal(nextQuestion.status, 503);
+  assert.match(nextQuestion.data.detail, /could not be generated/i);
+});
+
+test("candidate and recruiter APIs enforce workspace roles", async () => {
+  const candidate = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Role Test Candidate", email: "role-candidate@example.test", password: "Password1234" },
+  });
+  assert.equal(candidate.status, 200);
+  const candidateToken = candidate.data.access_token;
+
+  const blockedAssessments = await api("/api/workspaces/assessments", { token: candidateToken });
+  assert.equal(blockedAssessments.status, 403);
+  const candidateAssignments = await api("/api/workspaces/assignments", { token: candidateToken });
+  assert.equal(candidateAssignments.status, 200);
+
+  const recruiter = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Role Test Recruiter", email: "role-recruiter@example.test", password: "Password1234" },
+  });
+  assert.equal(recruiter.status, 200);
+  const recruiterToken = recruiter.data.access_token;
+
+  const setup = await api("/api/workspaces/companies", {
+    method: "POST",
+    token: recruiterToken,
+    body: { name: "Role Test Company" },
+  });
+  assert.equal(setup.status, 200);
+  assert.equal(setup.data.role, "recruiter");
+
+  const recruiterAssessments = await api("/api/workspaces/assessments", { token: recruiterToken });
+  assert.equal(recruiterAssessments.status, 200);
+
+  const draft = await api("/api/workspaces/assessments", {
+    method: "POST",
+    token: recruiterToken,
+    body: { title: "Language Selection", description: "Test supported coding languages." },
+  });
+  assert.equal(draft.status, 201);
+
+  const saveCpp = await api(`/api/workspaces/assessments/${draft.data.id}/builder`, {
+    method: "PUT",
+    token: recruiterToken,
+    body: { title: "C++ Assessment", duration_minutes: 30, language: "cpp", questions: [] },
+  });
+  assert.equal(saveCpp.status, 200);
+  assert.equal(saveCpp.data.assessment.language, "cpp");
+
+  const rejectUnsupportedLanguage = await api(`/api/workspaces/assessments/${draft.data.id}/builder`, {
+    method: "PUT",
+    token: recruiterToken,
+    body: { title: "Unsupported Assessment", duration_minutes: 30, language: "ruby", questions: [] },
+  });
+  assert.equal(rejectUnsupportedLanguage.status, 422);
+
+  const blockedAssignments = await api("/api/workspaces/assignments", { token: recruiterToken });
+  assert.equal(blockedAssignments.status, 403);
+});

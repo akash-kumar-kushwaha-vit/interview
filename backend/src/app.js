@@ -1,0 +1,1034 @@
+import "dotenv/config";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import express from "express";
+import cors from "cors";
+import multer from "multer";
+import pdfParse from "pdf-parse";
+import mammoth from "mammoth";
+import { getGroqClient, groqModel, parseJson, queryGroq } from "./ai.js";
+import {
+  connectDatabase,
+  dataDir,
+  getCollectionName,
+  getSigningSecret,
+  getUserDir,
+  initializeDatabase,
+  usersDir,
+} from "./db.js";
+import {
+  buildFinalReportPayload,
+  isCompleteFinalReport,
+  registerInterviewRoutes,
+  serializeReportSummary,
+} from "./interviewRoutes.js";
+
+initializeDatabase();
+
+const app = express();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const port = Number(process.env.PORT || 8000);
+const supportedAssessmentLanguages = new Set(["python", "cpp", "java"]);
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: "2mb" }));
+
+function httpError(status, detail) {
+  const error = new Error(typeof detail === "string" ? detail : detail.message || "Request failed");
+  error.status = status;
+  error.detail = detail;
+  return error;
+}
+
+function safeEmail(email) {
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email || "").trim());
+}
+
+function b64Url(value) {
+  return Buffer.from(value).toString("base64url");
+}
+
+function createToken(email) {
+  const payload = b64Url(JSON.stringify({ sub: email.toLowerCase(), exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60 }));
+  const signature = crypto.createHmac("sha256", getSigningSecret()).update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+function tokenEmail(token) {
+  try {
+    const [payloadPart, signaturePart] = String(token || "").split(".");
+    const expected = crypto.createHmac("sha256", getSigningSecret()).update(payloadPart).digest("base64url");
+    const actual = Buffer.from(signaturePart, "base64url");
+    const expectedBuffer = Buffer.from(expected, "base64url");
+    if (actual.length !== expectedBuffer.length || !crypto.timingSafeEqual(actual, expectedBuffer)) return null;
+    const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8"));
+    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return String(payload.sub || "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function getUser(email) {
+  if (!email) return null;
+  const db = connectDatabase();
+  const user = db.prepare(`
+    SELECT users.email, users.name, users.picture, users.role, users.company_id, companies.name AS company_name
+    FROM users LEFT JOIN companies ON companies.id = users.company_id WHERE users.email = ?
+  `).get(email);
+  db.close();
+  return user || null;
+}
+
+function optionalUser(req, res, next) {
+  const authorization = req.headers.authorization || "";
+  if (!authorization) {
+    req.user = null;
+    return next();
+  }
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const email = tokenEmail(token);
+  const user = getUser(email);
+  if (!user) throw httpError(401, "A valid sign-in is required.");
+  req.user = user;
+  next();
+}
+
+function requireUser(req, res, next) {
+  optionalUser(req, res, () => {
+    if (!req.user) throw httpError(401, "A valid sign-in is required.");
+    next();
+  });
+}
+
+function requireRole(role) {
+  return (req, res, next) => {
+    requireUser(req, res, () => {
+      if (req.user.role !== role) throw httpError(403, `${role === "recruiter" ? "Company" : "Candidate"} workspace access is required.`);
+      if (role === "recruiter" && !req.user.company_id) throw httpError(403, "Company workspace access is required.");
+      next();
+    });
+  };
+}
+
+function passwordHash(password, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, "hex") : crypto.randomBytes(16);
+  const digest = crypto.pbkdf2Sync(password, salt, 310000, 32, "sha256");
+  return { salt: salt.toString("hex"), hash: digest.toString("hex") };
+}
+
+function authResponse(user) {
+  return { status: "success", access_token: createToken(user.email), user };
+}
+
+app.get("/", (req, res) => {
+  res.json({ status: "online", message: "IntelliView Pro Backend is running.", active_modules: ["RAG", "NLP", "Voice", "Technical Evaluation"] });
+});
+
+app.post("/api/auth/register", (req, res) => {
+  const email = String(req.body.email || "").trim().toLowerCase();
+  const name = String(req.body.name || "").trim();
+  const password = String(req.body.password || "");
+  if (!safeEmail(email)) throw httpError(422, "Enter a valid email address.");
+  if (!name || name.length > 120) throw httpError(422, "Enter your name.");
+  if (password.length < 10) throw httpError(422, "Password must be at least 10 characters.");
+  const credentials = passwordHash(password);
+  const db = connectDatabase();
+  try {
+    db.prepare(`
+      INSERT INTO users (email, name, picture, role, password_salt, password_hash, created_at)
+      VALUES (?, ?, '', 'candidate', ?, ?, ?)
+    `).run(email, name, credentials.salt, credentials.hash, Math.floor(Date.now() / 1000));
+  } catch (error) {
+    db.close();
+    if (String(error.message).includes("UNIQUE")) throw httpError(409, "An account already exists for this email.");
+    throw error;
+  }
+  db.close();
+  const dir = getUserDir(email);
+  fs.writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ email, name, picture: "" }, null, 2));
+  res.json(authResponse(getUser(email)));
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const email = String(req.body.email || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
+  if (!safeEmail(email)) throw httpError(422, "Enter a valid email address.");
+  const db = connectDatabase();
+  const row = db.prepare(`
+    SELECT users.email, users.name, users.picture, users.role, users.company_id,
+           users.password_salt, users.password_hash, companies.name AS company_name
+    FROM users LEFT JOIN companies ON companies.id = users.company_id WHERE users.email = ?
+  `).get(email);
+  db.close();
+  if (!row || !row.password_salt) throw httpError(401, "Email or password is incorrect.");
+  const candidate = passwordHash(password, row.password_salt);
+  const expected = Buffer.from(row.password_hash, "hex");
+  const actual = Buffer.from(candidate.hash, "hex");
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) throw httpError(401, "Email or password is incorrect.");
+  const { password_salt, password_hash, ...user } = row;
+  res.json(authResponse(user));
+});
+
+app.post("/api/auth/google-login", async (req, res) => {
+  const credential = String(req.body.credential || "");
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
+  if (!clientId) throw httpError(503, "Google sign-in is not configured.");
+  if (!credential) throw httpError(422, "Google credential is required.");
+  const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+  if (!response.ok) throw httpError(401, "Google sign-in could not be verified.");
+  const payload = await response.json();
+  if (payload.aud !== clientId || payload.email_verified !== "true") throw httpError(401, "Google sign-in could not be verified.");
+  const email = String(payload.email || "").trim().toLowerCase();
+  if (!safeEmail(email)) throw httpError(401, "Google account does not contain a valid email.");
+  const name = payload.name || payload.given_name || "User";
+  const picture = payload.picture || "";
+  const db = connectDatabase();
+  db.prepare(`
+    INSERT INTO users (email, name, picture, role, created_at) VALUES (?, ?, ?, 'candidate', ?)
+    ON CONFLICT(email) DO UPDATE SET name = excluded.name, picture = excluded.picture
+  `).run(email, name, picture, Math.floor(Date.now() / 1000));
+  db.close();
+  const dir = getUserDir(email);
+  fs.writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ email, name, picture }, null, 2));
+  res.json(authResponse(getUser(email)));
+});
+
+app.get("/api/auth/me", requireUser, (req, res) => res.json(req.user));
+
+app.get("/api/auth/history/:email", requireUser, (req, res) => {
+  if (req.params.email.toLowerCase() !== req.user.email) throw httpError(403, "You can only access your own interview history.");
+  const db = connectDatabase();
+  let sqliteReports = [];
+  try {
+    const rows = db.prepare(`
+      SELECT id, interview_type, job_role, is_closed_book, tab_warning_count,
+             report_summary_json, completed_at, created_at
+      FROM interview_sessions
+      WHERE candidate_email = ? AND status = 'completed' AND report_summary_json IS NOT NULL
+      ORDER BY completed_at DESC, created_at DESC
+    `).all(req.user.email);
+    sqliteReports = rows.map((row) => ({
+      ...serializeReportSummary(row),
+      timestamp: row.completed_at || row.created_at,
+    }));
+  } finally {
+    db.close();
+  }
+
+  const historyPath = path.join(getUserDir(req.user.email), "sessions.json");
+  let legacyReports = [];
+  if (fs.existsSync(historyPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(historyPath, "utf8"));
+      if (Array.isArray(parsed)) {
+        legacyReports = parsed
+          .filter((item) => item && typeof item.report === "string" && item.report.trim().length > 0)
+          .map((item) => {
+            const scored = Array.isArray(item.results)
+              ? item.results.find((entry) => Number.isFinite(Number(entry?.score)))
+              : null;
+            return {
+              id: item.id,
+              timestamp: item.timestamp,
+              completed_at: Math.floor(Number(item.timestamp || 0)),
+              session_type: item.session_type || "hr",
+              job_role: item.job_role || "Interview",
+              overall_score: scored ? Number(scored.score) : null,
+              summary: item.report,
+              recommendation: "Completed",
+            };
+          });
+      }
+    } catch {
+      throw httpError(500, "Unable to load interview history.");
+    }
+  }
+
+  const combined = [...sqliteReports, ...legacyReports].sort(
+    (a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0),
+  );
+  res.json(combined);
+});
+
+app.post("/api/auth/save-session", requireUser, (req, res) => {
+  if (String(req.body.user_email || "").toLowerCase() !== req.user.email) throw httpError(403, "You can only save your own interview session.");
+  const historyPath = path.join(getUserDir(req.user.email), "sessions.json");
+  let sessions = [];
+  if (fs.existsSync(historyPath)) {
+    try { sessions = JSON.parse(fs.readFileSync(historyPath, "utf8")); } catch { throw httpError(500, "Unable to read existing interview history."); }
+  }
+  const record = {
+    id: `sess_${Date.now()}`,
+    timestamp: Date.now() / 1000,
+    session_type: req.body.session_type,
+    history: req.body.history || [],
+    critiques: req.body.critiques || [],
+    results: req.body.results || [],
+    report: req.body.report || "",
+  };
+  sessions.push(record);
+  fs.writeFileSync(historyPath, JSON.stringify(sessions, null, 2));
+  res.json({ status: "success", session_id: record.id });
+});
+
+app.post("/upload-resume", requireUser, upload.single("file"), async (req, res) => {
+  if (!req.file) throw httpError(400, "Resume file is required.");
+  let text = "";
+  const filename = req.file.originalname.toLowerCase();
+  const extension = path.extname(filename);
+  if (![".pdf", ".docx", ".txt"].includes(extension)) {
+    throw httpError(422, "Upload a PDF, DOCX, or TXT resume.");
+  }
+  if (extension === ".pdf") text = (await pdfParse(req.file.buffer)).text;
+  else if (extension === ".docx") text = (await mammoth.extractRawText({ buffer: req.file.buffer })).value;
+  else text = req.file.buffer.toString("utf8");
+  text = text.trim();
+  if (!text) throw httpError(400, "File appears to be empty or text could not be extracted.");
+  const chunks = chunkText(text);
+  const ragDir = path.join(dataDir, "rag");
+  fs.mkdirSync(ragDir, { recursive: true });
+  const collection = getCollectionName(req.user.email);
+  fs.writeFileSync(path.join(ragDir, `${collection}.json`), JSON.stringify(chunks.map((chunk, index) => ({
+    id: `${req.file.originalname}_${index}`, text: chunk, source: req.file.originalname, type: "resume",
+  })), null, 2));
+  res.json({ status: "success", filename: req.file.originalname, extracted_text: text, chunks_processed: chunks.length, message: "Resume analyzed and stored in vector memory." });
+});
+
+function chunkText(text, size = 500, overlap = 50) {
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    chunks.push(text.slice(start, start + size).trim());
+    start += size - overlap;
+  }
+  return chunks.filter(Boolean);
+}
+
+function ragContext(email, query) {
+  const ragPath = path.join(dataDir, "rag", `${getCollectionName(email)}.json`);
+  if (!fs.existsSync(ragPath)) return "";
+  try {
+    const docs = JSON.parse(fs.readFileSync(ragPath, "utf8"));
+    const terms = String(query || "").toLowerCase().split(/\W+/).filter(Boolean);
+    return docs
+      .map((doc) => ({ doc, score: terms.reduce((n, term) => n + (doc.text.toLowerCase().includes(term) ? 1 : 0), 0) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((item) => item.doc.text)
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
+app.post("/api/interview/start-or-followup", optionalUser, async (req, res) => {
+  const state = req.body;
+  const role = state.job_role || "Software Engineer";
+  const context = ragContext(req.user?.email || "", role) || "Focus on standard industry requirements and best practices for this role.";
+  let systemPrompt = `You are a professional ${state.interview_type === "technical" ? "technical" : "HR behavioral"} interviewer for a ${role} position. Candidate resume context: ${context}. Be concise and ask one question at a time.`;
+  if (state.interview_type === "technical" && state.technical_phase === "intro") {
+    const stage = Number(state.technical_intro_stage || 0);
+    systemPrompt = `You are a professional technical interviewer. Candidate resume context: ${context}. This is conceptual stage ${stage}/3. Greet briefly, evaluate the prior answer if applicable, and ask only one concise role-related question. At stage 3 or higher, briefly transition to the coding editor.`;
+  }
+  const messages = [{ role: "system", content: systemPrompt }, ...(state.history || []).map((item) => ({ role: item.role, content: item.content }))];
+  messages.push({ role: "user", content: state.user_input || "I am ready to start the interview." });
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Transfer-Encoding", "chunked");
+  try {
+    const completion = await queryGroq(messages, { stream: true, maxTokens: 250, temperature: 0.7 });
+    let full = "";
+    for await (const chunk of completion) {
+      const text = chunk.choices?.[0]?.delta?.content || "";
+      if (text) { full += text; res.write(text); }
+    }
+    if (!full.trim()) res.write("Could you please elaborate or share more details?");
+  } catch {
+    if (!res.headersSent) {
+      res.status(503).json({ detail: "The AI interviewer is temporarily unavailable. Please retry shortly." });
+      return;
+    }
+    res.write("The AI interviewer connection was interrupted. Please retry your answer.");
+  }
+  res.end();
+});
+
+app.post("/api/technical/generate-questions", async (req, res) => {
+  const { job_role: jobRole, count = 30, difficulty = "easy" } = req.body;
+  const prompt = `Generate exactly ${count} real coding interview questions of ${difficulty} difficulty for a "${jobRole}" position. Return a JSON object with key "questions" and an array of short problem statements.`;
+  try {
+    const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 1800 });
+    const parsed = parseJson(completion.choices[0].message.content);
+    if (parsed?.questions) return res.json(parsed);
+  } catch {
+    res.status(503).json({ detail: "Question generation is temporarily unavailable. Please retry shortly." });
+  }
+});
+
+app.post("/api/technical/submit-code-answer", async (req, res) => {
+  const { question, code, job_role: role, lm_studio_url: lmUrl } = req.body;
+  const prompt = `Evaluate this coding solution.\nProblem: ${question}\nCode:\n${code}\nReturn JSON: {score, critique, follow_ups, suggestions}.`;
+  try {
+    const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 500 });
+    const parsed = parseJson(completion.choices[0].message.content);
+    if (parsed) return res.json(parsed);
+  } catch {
+    res.status(503).json({ detail: "Code evaluation is temporarily unavailable. Your code has not been evaluated." });
+  }
+});
+
+app.post("/api/technical/analyze-code-and-ask", async (req, res) => {
+  const prompt = `Analyze this code for correctness, complexity, edge cases, and follow-up interview questions.\nCode:\n${req.body.code}\nReturn JSON: {analysis, follow_up_question}.`;
+  try {
+    const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 500 });
+    const parsed = parseJson(completion.choices[0].message.content);
+    if (parsed) return res.json(parsed);
+  } catch {
+    res.status(503).json({ detail: "Code analysis is temporarily unavailable. Please retry shortly." });
+  }
+});
+
+app.post("/api/technical/next-question", async (req, res) => {
+  const prevDiff = String(req.body.previous_difficulty || "easy").toLowerCase();
+  const nextDifficulty = prevDiff === "easy" ? "medium" : "hard";
+  const prompt = `Create one ${nextDifficulty} coding-interview problem for the ${req.body.job_role || "software engineer"} role. Return JSON with a single "question" string.`;
+  try {
+    const completion = await queryGroq(
+      [{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }],
+      { maxTokens: 500 },
+    );
+    const parsed = parseJson(completion.choices[0].message.content);
+    if (!parsed?.question) throw new Error("AI response did not contain a question.");
+    res.json({ question: String(parsed.question), difficulty: nextDifficulty });
+  } catch {
+    res.status(503).json({ detail: "The next coding question could not be generated. Please retry." });
+  }
+});
+
+app.post("/api/voice/voice-interview", (req, res) => res.json({ status: "ok", message: "Voice interview flow is active." }));
+
+app.post("/api/voice/tts", async (req, res) => {
+  res.json({ audio: "" });
+});
+
+app.post("/api/report/generate-final-report", async (req, res) => {
+  const transcript = req.body.transcript || [];
+  const prompt = `Generate a structured interview evaluation report. Return valid JSON with keys: overall_score (0-100), summary, strengths (array), weaknesses (array), executive_summary ({performance, strengths, weaknesses, final_recommendation}), scores ({technical, problem_solving, communication, confidence, code_quality}), rag_evaluation ({covered, missing, partial}), improvement_plan ({technical, steps}).\n${JSON.stringify({ transcript, technical_critiques: req.body.technical_critiques || [], question_results: req.body.question_results || [] })}`;
+  try {
+    const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 1400 });
+    const parsed = parseJson(completion.choices[0].message.content);
+    if (!isCompleteFinalReport(parsed)) throw new Error("The generated report is incomplete.");
+    const interviewType = req.body.interview_type === "technical" ? "technical" : "hr";
+    const jobRole = String(req.body.job_role || "Software Engineer").trim().slice(0, 120);
+    return res.json(buildFinalReportPayload({
+      interview_type: interviewType,
+      job_role: jobRole || "Software Engineer",
+      results_json: JSON.stringify(Array.isArray(req.body.question_results) ? req.body.question_results : []),
+    }, parsed));
+  } catch {
+    res.status(503).json({ detail: "Report generation is temporarily unavailable. Your interview data is preserved; please retry." });
+  }
+});
+
+app.all("/api/report/generate/:sessionId", (req, res) => {
+  res.status(410).json({ detail: "This legacy report route no longer generates placeholder reports. Complete a saved interview session instead." });
+});
+
+registerInterviewRoutes(app, {
+  connectDatabase,
+  httpError,
+  requireUser,
+  queryGroq,
+  parseJson,
+});
+
+const recruiterOnly = requireRole("recruiter");
+const candidateOnly = requireRole("candidate");
+
+app.post("/api/workspaces/companies", requireUser, (req, res) => {
+  const name = String(req.body.name || "").trim();
+  if (!name || name.length > 120) throw httpError(422, "Company name must be between 1 and 120 characters.");
+  const db = connectDatabase();
+  const existing = db.prepare("SELECT company_id FROM users WHERE email = ?").get(req.user.email);
+  if (existing?.company_id) { db.close(); throw httpError(409, "You already belong to a company workspace."); }
+  const id = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  db.transaction(() => {
+    db.prepare("INSERT INTO companies (id, name, created_by, created_at) VALUES (?, ?, ?, ?)").run(id, name, req.user.email, now);
+    db.prepare("UPDATE users SET role = 'recruiter', company_id = ? WHERE email = ?").run(id, req.user.email);
+  })();
+  db.close();
+  res.json(getUser(req.user.email));
+});
+
+app.post("/api/workspaces/companies/invitations", recruiterOnly, (req, res) => {
+  const token = crypto.randomBytes(24).toString("base64url");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const db = connectDatabase();
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare("INSERT INTO company_invitations (token_hash, company_id, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(tokenHash, req.user.company_id, now + 7 * 24 * 60 * 60, req.user.email, now);
+  db.close();
+  res.json({ token, expires_in_seconds: 7 * 24 * 60 * 60 });
+});
+
+app.post("/api/workspaces/companies/join", candidateOnly, (req, res) => {
+  const token = String(req.body.token || "");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const db = connectDatabase();
+  const invitation = db.prepare("SELECT * FROM company_invitations WHERE token_hash = ?").get(tokenHash);
+  if (!invitation || invitation.expires_at < Math.floor(Date.now() / 1000)) { db.close(); throw httpError(403, "This invitation is invalid or expired."); }
+  db.prepare("UPDATE users SET role = 'recruiter', company_id = ? WHERE email = ?").run(invitation.company_id, req.user.email);
+  db.prepare("DELETE FROM company_invitations WHERE token_hash = ?").run(tokenHash);
+  db.close();
+  res.json(getUser(req.user.email));
+});
+
+app.get("/api/workspaces/assessments", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  const rows = db.prepare(`
+    SELECT id, title, description, status, duration_minutes, created_at, updated_at,
+           current_version_id IS NOT NULL AS coding_enabled
+    FROM assessments WHERE company_id = ? ORDER BY updated_at DESC
+  `).all(req.user.company_id);
+  db.close();
+  res.json(rows);
+});
+
+app.post("/api/workspaces/assessments", recruiterOnly, (req, res) => {
+  const title = String(req.body.title || "").trim();
+  const description = String(req.body.description || "").trim();
+  if (!title || title.length > 200) throw httpError(422, "Assessment title is required (200 characters max).");
+  if (!description || description.length > 10000) throw httpError(422, "Assessment description is required (10,000 characters max).");
+  if (req.body.duration_minutes != null && (req.body.duration_minutes < 1 || req.body.duration_minutes > 600)) throw httpError(422, "Duration must be between 1 and 600 minutes.");
+  const id = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const db = connectDatabase();
+  db.prepare(`
+    INSERT INTO assessments (id, company_id, title, description, status, duration_minutes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'draft', ?, ?, ?)
+  `).run(id, req.user.company_id, title, description, req.body.duration_minutes ?? null, now, now);
+  const row = db.prepare("SELECT * FROM assessments WHERE id = ?").get(id);
+  db.close();
+  res.status(201).json(row);
+});
+
+app.get("/api/workspaces/assessments/:assessmentId", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  const row = db.prepare("SELECT * FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  db.close();
+  if (!row) throw httpError(404, "Assessment not found.");
+  res.json(row);
+});
+
+app.patch("/api/workspaces/assessments/:assessmentId", recruiterOnly, (req, res) => {
+  const changes = { ...req.body };
+  delete changes.id;
+  if (!Object.keys(changes).length) throw httpError(422, "Provide at least one field to update.");
+  const allowed = ["title", "description", "duration_minutes"];
+  if (Object.keys(changes).some((key) => !allowed.includes(key))) throw httpError(422, "Unsupported assessment field.");
+  const db = connectDatabase();
+  const existing = db.prepare("SELECT * FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  if (!existing) { db.close(); throw httpError(404, "Assessment not found."); }
+  if (existing.status !== "draft") { db.close(); throw httpError(409, "Published assessments cannot be edited."); }
+  const fields = [];
+  const values = [];
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(changes, key)) {
+      fields.push(`${key} = ?`);
+      values.push(key === "title" ? String(changes[key]).trim() : key === "description" ? String(changes[key]).trim() : changes[key]);
+    }
+  }
+  fields.push("updated_at = ?");
+  values.push(Math.floor(Date.now() / 1000), req.params.assessmentId, req.user.company_id);
+  db.prepare(`UPDATE assessments SET ${fields.join(", ")} WHERE id = ? AND company_id = ?`).run(...values);
+  const row = db.prepare("SELECT * FROM assessments WHERE id = ?").get(req.params.assessmentId);
+  db.close();
+  res.json(row);
+});
+
+app.get("/api/workspaces/assessments/:assessmentId/builder", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  const assessment = db.prepare("SELECT * FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  if (!assessment) { db.close(); throw httpError(404, "Assessment not found."); }
+  if (assessment.status !== "draft") { db.close(); throw httpError(409, "Published assessments cannot be edited."); }
+  const questions = db.prepare("SELECT * FROM coding_questions WHERE assessment_id = ? ORDER BY position").all(req.params.assessmentId).map((question) => ({
+    ...question,
+    constraints: question.constraints_text,
+    test_cases: db.prepare("SELECT * FROM coding_test_cases WHERE question_id = ? ORDER BY position").all(question.id),
+  }));
+  db.close();
+  res.json({ assessment, questions });
+});
+
+app.put("/api/workspaces/assessments/:assessmentId/builder", recruiterOnly, (req, res) => {
+  const payload = req.body;
+  if (!payload.title?.trim() || payload.title.length > 200) throw httpError(422, "Assessment title is required (200 characters max).");
+  if (!payload.duration_minutes || payload.duration_minutes < 1 || payload.duration_minutes > 600) throw httpError(422, "Duration must be between 1 and 600 minutes.");
+  if (!Array.isArray(payload.questions) || payload.questions.length > 20) throw httpError(422, "An assessment may have at most 20 questions.");
+  const language = String(payload.language || "python").toLowerCase();
+  if (!supportedAssessmentLanguages.has(language)) throw httpError(422, "Choose Python, C++, or Java for this assessment.");
+  const db = connectDatabase();
+  const assessment = db.prepare("SELECT status FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  if (!assessment) { db.close(); throw httpError(404, "Assessment not found."); }
+  if (assessment.status !== "draft") { db.close(); throw httpError(409, "Published assessments cannot be edited."); }
+  const now = Math.floor(Date.now() / 1000);
+  const transaction = db.transaction(() => {
+    db.prepare(`
+      UPDATE assessments SET title = ?, description = ?, instructions = ?, duration_minutes = ?, language = ?, updated_at = ?
+      WHERE id = ? AND company_id = ?
+    `).run(payload.title.trim(), payload.instructions || "", payload.instructions || "", payload.duration_minutes, language, now, req.params.assessmentId, req.user.company_id);
+    db.prepare("DELETE FROM coding_questions WHERE assessment_id = ?").run(req.params.assessmentId);
+    payload.questions.forEach((question, index) => {
+      const questionId = crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO coding_questions
+        (id, assessment_id, position, title, statement, input_format, output_format, constraints_text, starter_code, reference_solution, marks)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(questionId, req.params.assessmentId, index, String(question.title || "").trim(), question.statement || "", question.input_format || "", question.output_format || "", question.constraints || "", question.starter_code || "", question.reference_solution || "", Number(question.marks || 100));
+      (question.test_cases || []).forEach((testCase, caseIndex) => {
+        db.prepare(`
+          INSERT INTO coding_test_cases (id, question_id, position, visibility, input_text, expected_output)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(testCase.id || crypto.randomUUID(), questionId, caseIndex, testCase.visibility, testCase.input_text || "", testCase.expected_output || "");
+      });
+    });
+  });
+  transaction();
+  const saved = db.prepare("SELECT * FROM assessments WHERE id = ?").get(req.params.assessmentId);
+  db.close();
+  res.json({ assessment: saved, question_count: payload.questions.length });
+});
+
+app.post("/api/workspaces/assessments/:assessmentId/publish", recruiterOnly, async (req, res) => {
+  const db = connectDatabase();
+  const assessment = db.prepare("SELECT * FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  if (!assessment) { db.close(); throw httpError(404, "Assessment not found."); }
+  if (assessment.status === "published" && assessment.current_version_id) { db.close(); return res.json(assessment); }
+  const questions = db.prepare("SELECT * FROM coding_questions WHERE assessment_id = ? ORDER BY position").all(req.params.assessmentId);
+  if (!questions.length) { db.close(); throw httpError(422, "Add at least one coding question before publishing."); }
+  const snapshot = { title: assessment.title, instructions: assessment.instructions, duration_minutes: assessment.duration_minutes, language: assessment.language || "python", questions: [] };
+  for (const question of questions) {
+    if (!question.reference_solution?.trim()) { db.close(); throw httpError(422, `Question ${question.position + 1} needs a recruiter-only reference solution.`); }
+    const cases = db.prepare("SELECT * FROM coding_test_cases WHERE question_id = ? ORDER BY position").all(question.id);
+    if (!cases.some((item) => item.visibility === "sample") || !cases.some((item) => item.visibility === "hidden")) { db.close(); throw httpError(422, `Question ${question.position + 1} needs at least one sample and one hidden test case.`); }
+    for (const testCase of cases) {
+      const runner = await executeCode(question.reference_solution, testCase.input_text, snapshot.language, 3000);
+      const passedCase = runner.status === "completed" && normalizeOutput(runner.stdout) === normalizeOutput(testCase.expected_output);
+      if (!passedCase) {
+        db.close();
+        const failureStatus = runner.status === "completed" ? "wrong_answer" : runner.status;
+        throw httpError(422, {
+          message: "Reference solution failed validation.",
+          question: question.position + 1,
+          question_title: question.title,
+          case: testCase.position + 1,
+          status: failureStatus,
+          ...(runner.stderr ? { error: String(runner.stderr).slice(0, 400) } : {}),
+          ...(runner.status === "completed" ? {
+            expected: testCase.expected_output,
+            actual: runner.stdout || "",
+          } : {}),
+        });
+      }
+    }
+    snapshot.questions.push({ ...question, constraints: question.constraints_text, test_cases: cases });
+  }
+  const versionId = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const versionNumber = (db.prepare("SELECT COUNT(*) AS count FROM assessment_versions WHERE assessment_id = ?").get(req.params.assessmentId).count) + 1;
+  db.transaction(() => {
+    db.prepare("INSERT INTO assessment_versions (id, assessment_id, version_number, snapshot_json, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(versionId, req.params.assessmentId, versionNumber, JSON.stringify(snapshot), now);
+    db.prepare("UPDATE assessments SET status = 'published', current_version_id = ?, updated_at = ? WHERE id = ?")
+      .run(versionId, now, req.params.assessmentId);
+  })();
+  const published = db.prepare("SELECT * FROM assessments WHERE id = ?").get(req.params.assessmentId);
+  db.close();
+  res.json(published);
+});
+
+app.post("/api/workspaces/assessments/:assessmentId/assignments", recruiterOnly, (req, res) => {
+  const candidateEmail = String(req.body.candidate_email || "").trim().toLowerCase();
+  if (!safeEmail(candidateEmail)) throw httpError(422, "Enter a valid candidate email.");
+  const db = connectDatabase();
+  const assessment = db.prepare("SELECT status, current_version_id FROM assessments WHERE id = ? AND company_id = ?").get(req.params.assessmentId, req.user.company_id);
+  const candidate = db.prepare("SELECT role FROM users WHERE email = ?").get(candidateEmail);
+  if (!assessment) { db.close(); throw httpError(404, "Assessment not found."); }
+  if (assessment.status !== "published") { db.close(); throw httpError(409, "Publish the assessment before assigning it."); }
+  if (!assessment.current_version_id) { db.close(); throw httpError(409, "Publish and validate this coding assessment before assigning it."); }
+  if (!candidate || candidate.role !== "candidate") { db.close(); throw httpError(404, "Candidate account not found."); }
+  const id = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    db.prepare(`
+      INSERT INTO assignments (id, assessment_id, candidate_email, status, version_id, created_at, updated_at)
+      VALUES (?, ?, ?, 'assigned', ?, ?, ?)
+    `).run(id, req.params.assessmentId, candidateEmail, assessment.current_version_id, now, now);
+  } catch (error) {
+    db.close();
+    throw httpError(409, "This candidate is already assigned this assessment.");
+  }
+  db.close();
+  res.status(201).json({ id, status: "assigned" });
+});
+
+app.get("/api/workspaces/assignments", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  const rows = db.prepare(`
+    SELECT assignments.id, assignments.status, assignments.created_at,
+           assignments.version_id IS NOT NULL AS coding_enabled,
+           assessments.id AS assessment_id, assessments.title, assessments.description,
+           assessments.duration_minutes, companies.name AS company
+    FROM assignments
+    JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN companies ON companies.id = assessments.company_id
+    WHERE assignments.candidate_email = ? ORDER BY assignments.created_at DESC
+  `).all(req.user.email);
+  db.close();
+  res.json(rows);
+});
+
+app.get("/api/workspaces/assignments/:assignmentId", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  const row = db.prepare(`
+    SELECT assignments.id, assignments.status, assignments.created_at,
+           assignments.version_id IS NOT NULL AS coding_enabled,
+           assessments.id AS assessment_id, assessments.title, assessments.description,
+           assessments.duration_minutes, companies.name AS company
+    FROM assignments
+    JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN companies ON companies.id = assessments.company_id
+    WHERE assignments.id = ? AND assignments.candidate_email = ?
+  `).get(req.params.assignmentId, req.user.email);
+  db.close();
+  if (!row) throw httpError(404, "Assignment not found.");
+  res.json(row);
+});
+
+function startAssignmentHandler(req, res) {
+  const db = connectDatabase();
+  const assignment = db.prepare("SELECT * FROM assignments WHERE id = ? AND candidate_email = ?").get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  if (assignment.status === "submitted") { db.close(); return res.json({ id: req.params.assignmentId, status: "submitted", expires_at: assignment.expires_at, remaining_seconds: 0 }); }
+  const version = db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(assignment.version_id);
+  const snapshot = version ? JSON.parse(version.snapshot_json) : null;
+  if (!assignment.version_id || !snapshot) { db.close(); throw httpError(409, "This assignment has no valid published coding version."); }
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = assignment.status === "assigned"
+    ? now + Number(snapshot.duration_minutes) * 60
+    : (assignment.expires_at || now);
+  if (assignment.status === "assigned") {
+    db.prepare("UPDATE assignments SET status = 'in_progress', started_at = ?, expires_at = ?, updated_at = ? WHERE id = ?")
+      .run(now, expiresAt, now, req.params.assignmentId);
+  }
+  db.close();
+  res.json({ id: req.params.assignmentId, status: "in_progress", expires_at: expiresAt, remaining_seconds: Math.max(0, expiresAt - now) });
+}
+
+app.post("/api/workspaces/assignments/:assignmentId/start", candidateOnly, startAssignmentHandler);
+app.post("/api/workspaces/assignments/:assignmentId/coding/start", candidateOnly, startAssignmentHandler);
+
+app.get("/api/workspaces/assignments/:assignmentId/coding", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  const assignment = db.prepare(`
+    SELECT assignments.*, assessments.title AS assessment_title, companies.name AS company
+    FROM assignments JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN companies ON companies.id = assessments.company_id
+    WHERE assignments.id = ? AND assignments.candidate_email = ?
+  `).get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  if (assignment.status === "assigned") { db.close(); throw httpError(409, "Start this assignment before opening the coding workspace."); }
+  const version = db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(assignment.version_id);
+  if (!version) { db.close(); throw httpError(409, "This assignment has no valid published version."); }
+  const snapshot = JSON.parse(version.snapshot_json);
+  const answers = new Map(db.prepare("SELECT question_id, code FROM coding_answers WHERE assignment_id = ?").all(req.params.assignmentId).map((row) => [row.question_id, row.code]));
+  const now = Math.floor(Date.now() / 1000);
+  const questions = snapshot.questions.map((question) => ({
+    id: question.id,
+    position: question.position,
+    title: question.title,
+    statement: question.statement,
+    input_format: question.input_format,
+    output_format: question.output_format,
+    constraints: question.constraints,
+    starter_code: question.starter_code,
+    marks: question.marks,
+    test_cases: question.test_cases.filter((item) => item.visibility === "sample"),
+    answer: answers.get(question.id) || question.starter_code,
+  }));
+  let submission = null;
+  if (assignment.status === "submitted" && assignment.result_json) {
+    const result = JSON.parse(assignment.result_json);
+    submission = { total_score: result.total_score, submitted_at: assignment.submitted_at, status: "submitted" };
+  }
+  db.close();
+  res.json({
+    id: req.params.assignmentId,
+    status: assignment.status,
+    title: snapshot.title,
+    instructions: snapshot.instructions,
+    company: assignment.company,
+    language: snapshot.language,
+    duration_minutes: snapshot.duration_minutes,
+    expires_at: assignment.expires_at,
+    remaining_seconds: Math.max(0, (assignment.expires_at || 0) - now),
+    questions,
+    submission,
+  });
+});
+
+function normalizeOutput(value) {
+  return String(value || "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+}
+
+async function executeCode(code, stdin, language = "python", timeoutMs = 3000) {
+  const runnerUrl = process.env.RUNNER_URL;
+  if (!runnerUrl) throw httpError(503, { status: "runner_unavailable", message: "RUNNER_URL is not configured." });
+  const response = await fetch(`${runnerUrl.replace(/\/$/, "")}/execute`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": process.env.RUNNER_API_KEY || "" },
+    body: JSON.stringify({ language, code, stdin, timeout_ms: timeoutMs }),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw httpError(503, { status: "runner_unavailable", message: text || "Code runner is unavailable." });
+  }
+  return response.json();
+}
+
+function executionStatus(result, expected) {
+  if (result.status !== "completed") return result.status;
+  return normalizeOutput(result.stdout) === normalizeOutput(expected) ? "passed" : "wrong_answer";
+}
+
+app.put("/api/workspaces/assignments/:assignmentId/coding/answers/:questionId", candidateOnly, (req, res) => {
+  const code = String(req.body.code || "");
+  if (Buffer.byteLength(code) > 32000) throw httpError(422, "Code exceeds the 32,000-byte limit.");
+  const db = connectDatabase();
+  const assignment = db.prepare("SELECT * FROM assignments WHERE id = ? AND candidate_email = ?").get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  if (assignment.status !== "in_progress") { db.close(); throw httpError(409, "This coding assignment is not in progress."); }
+  if (assignment.expires_at && assignment.expires_at <= Math.floor(Date.now() / 1000)) { db.close(); throw httpError(409, "The assessment time has ended."); }
+  const version = db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(assignment.version_id);
+  const snapshot = version ? JSON.parse(version.snapshot_json) : null;
+  if (!snapshot?.questions.some((item) => item.id === req.params.questionId)) { db.close(); throw httpError(404, "Question not found in this assignment."); }
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare(`
+    INSERT INTO coding_answers (assignment_id, question_id, code, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(assignment_id, question_id) DO UPDATE SET code = excluded.code, updated_at = excluded.updated_at
+  `).run(req.params.assignmentId, req.params.questionId, code, now);
+  db.close();
+  res.json({ question_id: req.params.questionId, status: "saved", updated_at: now });
+});
+
+app.post("/api/workspaces/assignments/:assignmentId/coding/run", candidateOnly, async (req, res) => {
+  const code = String(req.body.code || "");
+  if (Buffer.byteLength(code) > 32000) throw httpError(422, "Code exceeds the 32,000-byte limit.");
+  const db = connectDatabase();
+  const assignment = db.prepare("SELECT * FROM assignments WHERE id = ? AND candidate_email = ?").get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  if (assignment.status !== "in_progress") { db.close(); throw httpError(409, "This coding assignment is not in progress."); }
+  if (assignment.expires_at && assignment.expires_at <= Math.floor(Date.now() / 1000)) { db.close(); throw httpError(409, "The assessment time has ended."); }
+  const version = db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(assignment.version_id);
+  const snapshot = version ? JSON.parse(version.snapshot_json) : null;
+  db.close();
+  const question = snapshot?.questions.find((item) => item.id === req.body.question_id);
+  if (!question) throw httpError(404, "Question not found.");
+  if (req.body.mode === "custom") {
+    if (Buffer.byteLength(req.body.custom_input || "") > 64000) throw httpError(422, "Custom input exceeds the 64,000-byte limit.");
+    const result = await executeCode(code, req.body.custom_input || "", snapshot.language || "python", 3000);
+    return res.json({ mode: "custom", status: result.status, actual_output: result.stdout || "", error: result.stderr || "", duration_ms: result.duration_ms || 0 });
+  }
+  const results = [];
+  for (const testCase of question.test_cases.filter((item) => item.visibility === "sample")) {
+    const execution = await executeCode(code, testCase.input_text, snapshot.language || "python", 3000);
+    results.push({ case_id: testCase.id, position: testCase.position, input: testCase.input_text, expected_output: testCase.expected_output, actual_output: execution.stdout || "", error: execution.stderr || "", status: executionStatus(execution, testCase.expected_output), duration_ms: execution.duration_ms || 0 });
+  }
+  res.json({ mode: "samples", results });
+});
+
+app.post("/api/workspaces/assignments/:assignmentId/coding/submit", candidateOnly, async (req, res) => {
+  const answers = req.body.answers || {};
+  const db = connectDatabase();
+  const assignment = db.prepare("SELECT * FROM assignments WHERE id = ? AND candidate_email = ?").get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  if (assignment.status === "submitted") {
+    const saved = assignment.result_json ? JSON.parse(assignment.result_json) : {};
+    db.close();
+    return res.json({ id: req.params.assignmentId, status: "submitted", total_score: saved.total_score ?? assignment.score, submitted_at: assignment.submitted_at });
+  }
+  if (assignment.status !== "in_progress") { db.close(); throw httpError(409, "Start the assignment before submitting it."); }
+  const version = db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(assignment.version_id);
+  const snapshot = version ? JSON.parse(version.snapshot_json) : null;
+  if (!snapshot) { db.close(); throw httpError(409, "This assignment has no valid published version."); }
+  const questionIds = new Set(snapshot.questions.map((item) => item.id));
+  if (Object.keys(answers).some((id) => !questionIds.has(id))) { db.close(); throw httpError(422, "Answers contain a question outside this assignment."); }
+  const now = Math.floor(Date.now() / 1000);
+  if (!assignment.expires_at || assignment.expires_at > now) {
+    const saveAnswer = db.prepare(`
+      INSERT INTO coding_answers (assignment_id, question_id, code, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(assignment_id, question_id) DO UPDATE SET code = excluded.code, updated_at = excluded.updated_at
+    `);
+    for (const [questionId, code] of Object.entries(answers)) {
+      if (Buffer.byteLength(code) > 32000) { db.close(); throw httpError(422, "Code exceeds the 32,000-byte limit."); }
+      saveAnswer.run(req.params.assignmentId, questionId, code, now);
+    }
+  }
+  const savedAnswers = new Map(db.prepare("SELECT question_id, code FROM coding_answers WHERE assignment_id = ?").all(req.params.assignmentId).map((row) => [row.question_id, row.code]));
+  db.close();
+
+  let possibleTotal = 0;
+  let awardedTotal = 0;
+  const questionResults = [];
+  for (const question of snapshot.questions) {
+    const hiddenCases = question.test_cases.filter((item) => item.visibility === "hidden");
+    let passed = 0;
+    const tests = [];
+    for (const testCase of hiddenCases) {
+      const execution = await executeCode(savedAnswers.get(question.id) || "", testCase.input_text, snapshot.language || "python", 3000);
+      const status = executionStatus(execution, testCase.expected_output);
+      if (status === "passed") passed += 1;
+      tests.push({ case_id: testCase.id, status, actual_output: execution.stdout || "", error: execution.stderr || "", duration_ms: execution.duration_ms || 0 });
+    }
+    const questionScore = hiddenCases.length ? question.marks * passed / hiddenCases.length : 0;
+    possibleTotal += question.marks;
+    awardedTotal += questionScore;
+    questionResults.push({ question_id: question.id, title: question.title, marks: question.marks, score: Number(questionScore.toFixed(2)), passed_hidden: passed, total_hidden: hiddenCases.length, tests });
+  }
+  const totalScore = possibleTotal ? Number((awardedTotal / possibleTotal * 100).toFixed(2)) : 0;
+  const result = { total_score: totalScore, question_results: questionResults };
+  const updateDb = connectDatabase();
+  updateDb.prepare(`
+    UPDATE assignments SET status = 'submitted', submitted_at = ?, score = ?, result_json = ?, updated_at = ?
+    WHERE id = ? AND candidate_email = ?
+  `).run(now, totalScore, JSON.stringify(result), now, req.params.assignmentId, req.user.email);
+  updateDb.close();
+  res.json({ id: req.params.assignmentId, status: "submitted", total_score: totalScore, submitted_at: now });
+});
+
+app.get("/api/workspaces/submissions", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  const rows = db.prepare(`
+    SELECT assignments.id, assignments.status, assignments.score, assignments.submitted_at,
+           assignments.candidate_email, users.name AS candidate_name,
+           assessments.id AS assessment_id, assessments.title, assessments.title AS assessment_title
+    FROM assignments
+    JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN users ON users.email = assignments.candidate_email
+    WHERE assessments.company_id = ? AND assignments.status = 'submitted'
+    ORDER BY assignments.submitted_at DESC
+  `).all(req.user.company_id);
+  db.close();
+  res.json(rows);
+});
+
+app.get("/api/workspaces/submissions/:assignmentId", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  const row = db.prepare(`
+    SELECT assignments.*, assessments.title AS assessment_title, assessments.description, users.name AS candidate_name
+    FROM assignments JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN users ON users.email = assignments.candidate_email
+    WHERE assignments.id = ? AND assessments.company_id = ?
+  `).get(req.params.assignmentId, req.user.company_id);
+  if (!row) { db.close(); throw httpError(404, "Submission not found."); }
+  if (row.status !== "submitted") { db.close(); throw httpError(409, "There is no submission to view yet."); }
+
+  const result = row.result_json ? JSON.parse(row.result_json) : null;
+  const version = row.version_id
+    ? db.prepare("SELECT snapshot_json FROM assessment_versions WHERE id = ?").get(row.version_id)
+    : null;
+  const snapshot = version ? JSON.parse(version.snapshot_json) : null;
+  const savedAnswers = new Map(
+    db.prepare("SELECT question_id, code FROM coding_answers WHERE assignment_id = ?")
+      .all(req.params.assignmentId)
+      .map((item) => [item.question_id, item.code]),
+  );
+  db.close();
+
+  const snapshotQuestions = new Map((snapshot?.questions || []).map((q) => [q.id, q]));
+  const questions = (result?.question_results || []).map((qr) => {
+    const snapQ = snapshotQuestions.get(qr.question_id);
+    const caseMap = new Map((snapQ?.test_cases || []).map((tc) => [tc.id, tc]));
+    return {
+      ...qr,
+      code: savedAnswers.get(qr.question_id) ?? "",
+      tests: (qr.tests || []).map((t) => {
+        const tc = caseMap.get(t.case_id);
+        return {
+          ...t,
+          visibility: tc?.visibility || "hidden",
+          input: tc?.input_text ?? "",
+          expected_output: tc?.expected_output ?? "",
+          stderr: t.error || "",
+        };
+      }),
+    };
+  });
+
+  res.json({
+    id: row.id,
+    assessment_id: row.assessment_id,
+    assessment_title: row.assessment_title,
+    title: row.assessment_title,
+    description: row.description,
+    candidate_name: row.candidate_name,
+    candidate_email: row.candidate_email,
+    status: row.status,
+    total_score: result?.total_score ?? row.score ?? 0,
+    submitted_at: row.submitted_at,
+    result,
+    questions,
+  });
+});
+
+app.post("/api/workspaces/assignments/:assignmentId/submit", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  const assignment = db.prepare("SELECT * FROM assignments WHERE id = ? AND candidate_email = ?").get(req.params.assignmentId, req.user.email);
+  if (!assignment) { db.close(); throw httpError(404, "Assignment not found."); }
+  const now = Math.floor(Date.now() / 1000);
+  const submission = req.body?.submission || null;
+  const score = Number.isFinite(Number(submission?.overall_score)) ? Number(submission.overall_score) : null;
+  db.prepare(`
+    UPDATE assignments
+    SET status = 'submitted', submission_json = ?, score = COALESCE(?, score), submitted_at = COALESCE(submitted_at, ?), updated_at = ?
+    WHERE id = ? AND candidate_email = ?
+  `).run(JSON.stringify(submission), score, now, now, req.params.assignmentId, req.user.email);
+  db.close();
+  res.json({ id: req.params.assignmentId, status: "submitted", submitted_at: now });
+});
+
+app.get("/api/workspaces/assignments/:assignmentId/submission", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  const row = db.prepare(`
+    SELECT assignments.*, assessments.title, assessments.description, companies.name AS company
+    FROM assignments
+    JOIN assessments ON assessments.id = assignments.assessment_id
+    JOIN companies ON companies.id = assessments.company_id
+    WHERE assignments.id = ? AND assignments.candidate_email = ?
+  `).get(req.params.assignmentId, req.user.email);
+  db.close();
+  if (!row) throw httpError(404, "Assignment not found.");
+  if (row.status !== "submitted") throw httpError(409, "No submission found yet.");
+  res.json({
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    company: row.company,
+    submitted_at: row.submitted_at,
+    submission: row.submission_json ? JSON.parse(row.submission_json) : null,
+  });
+});
+
+app.use((error, req, res, next) => {
+  if (error.status) {
+    return res.status(error.status).json({ detail: error.detail ?? error.message });
+  }
+  console.error(error);
+  res.status(500).json({ detail: "Internal server error." });
+});
+
+app.listen(port, "0.0.0.0", () => {
+  console.log(`IntelliView JS backend listening at http://localhost:${port}`);
+});

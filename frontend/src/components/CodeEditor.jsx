@@ -1,6 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import axios from "axios";
+import { useInterview } from "../store/interviewStore";
 import "../styles/CodeEditor.css";
+
+const CodeEditorSurface = lazy(() => import("./CodeEditorSurface"));
 
 const LANGS = ["python", "javascript", "java", "cpp", "go", "rust"];
 
@@ -47,7 +50,7 @@ const getStarterCode = (questionText, lang) => {
 
   switch (lang) {
     case "python":
-      return `def ${funcName}(self, *args, **kwargs):\n    # Write your Python code here\n    pass\n`;
+      return `def ${funcName}(*args, **kwargs):\n    # Write your Python code here\n    pass\n`;
     case "javascript":
       return `function ${funcName}() {\n    // Write your JavaScript code here\n    \n}\n`;
     case "java":
@@ -90,7 +93,7 @@ const renderParsedQuestion = (text, currentIdx) => {
     const lowerLine = line.toLowerCase();
 
     if (i === 0 && !lowerLine.startsWith("example") && !lowerLine.startsWith("constraint") && !line.startsWith("-") && !line.startsWith("*")) {
-      title = line.replace(/^[#\d.\s\-]+/, "");
+      title = line.replace(/^[#\d.\s-]+/, "");
       continue;
     }
 
@@ -134,7 +137,7 @@ const renderParsedQuestion = (text, currentIdx) => {
           <h4>Constraints &amp; Rules</h4>
           <ul>
             {constraintLines.map((c, idx) => (
-              <li key={idx}>{c.replace(/^[\-\*\s•]+/, "")}</li>
+              <li key={idx}>{c.replace(/^[-*\s•]+/, "")}</li>
             ))}
           </ul>
         </div>
@@ -159,37 +162,66 @@ export default function CodeEditor({
   jobRole,
   onSubmitResult,
   onNextQuestion,
-  lastResult,
   technicalPhase,
-  codingRoundStarted = true,
+  codeDraft,
+  hasSavedCodeDraft = false,
+  onCodeChange,
+  codeLanguage,
+  onLanguageChange,
+  lastResult = null,
 }) {
-  const [code, setCode] = useState("");
-  const [language, setLanguage] = useState("python");
+  const [localCode, setLocalCode] = useState("");
+  const [localLanguage, setLocalLanguage] = useState("python");
   const [analyzing, setAnalyzing] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [feedbackVisible, setFeedbackVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verdict, setVerdict] = useState(null); // {verdict, score, feedback, follow_up}
-  const editorRef = useRef(null);
+  const [submissionError, setSubmissionError] = useState("");
+  const { theme } = useInterview();
+
+  const code = codeDraft !== undefined ? codeDraft : localCode;
+  const language = codeLanguage !== undefined ? codeLanguage : localLanguage;
+
+  const setCode = (nextValue) => {
+    if (onCodeChange) {
+      onCodeChange(nextValue);
+    } else {
+      setLocalCode(nextValue);
+    }
+  };
+
+  const setLanguage = (nextLang) => {
+    if (onLanguageChange) {
+      onLanguageChange(nextLang);
+    } else {
+      setLocalLanguage(nextLang);
+    }
+  };
 
   const displayQuestion = questionText || currentQuestion;
   const displayQuestionIdx = (questionNumber !== undefined && questionNumber !== null) ? (questionNumber - 1) : currentIdx;
 
   useEffect(() => {
-    setVerdict(null);
+    setVerdict(lastResult ? {
+      verdict: lastResult.verdict,
+      score: lastResult.score,
+      feedback: lastResult.feedback,
+      follow_up: lastResult.follow_up || "",
+    } : null);
     setFeedbackVisible(false);
+    if (hasSavedCodeDraft) return;
     if (isQuizMode && displayQuestion && displayQuestion !== "Pending...") {
       const template = starterCode || getStarterCode(displayQuestion, language);
-      setCode(template);
-      if (editorRef.current) {
-        editorRef.current.focus();
+      if (onCodeChange) {
+        onCodeChange(template, { isInitialTemplate: true });
+      } else {
+        setLocalCode(template);
       }
-    } else {
-      setCode("");
+    } else if (codeDraft === undefined) {
+      setLocalCode("");
     }
-  }, [displayQuestionIdx, language, displayQuestion, isQuizMode, starterCode]);
-
-  const lineCount = Math.max(code.split("\n").length, 1);
+  }, [displayQuestionIdx, language, displayQuestion, isQuizMode, starterCode, hasSavedCodeDraft, lastResult, codeDraft, onCodeChange]);
 
   // Legacy: Analyze via LM Studio (Updated with /api/technical prefix)
   const handleAnalyze = async () => {
@@ -223,9 +255,10 @@ export default function CodeEditor({
 
   // New: Submit code for grading (Updated with /api/technical prefix)
   const handleSubmitCode = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || submitting) return;
     setSubmitting(true);
     setVerdict(null);
+    setSubmissionError("");
     try {
       const res = await axios.post(
         `${backendUrl}/api/technical/submit-code-answer`,
@@ -235,26 +268,38 @@ export default function CodeEditor({
           language,
           job_role: jobRole,
         },
+        { timeout: 35_000 },
       );
-      setVerdict(res.data);
-      onSubmitResult({ ...res.data, submittedCode: code });
-    } catch (err) {
-      const fallback = {
-        verdict: "FAIL",
-        score: 0,
-        feedback:
-          "Submission failed. Ensure backend /api/technical/submit-code-answer is reachable.",
-        follow_up: "",
+      const score = Number(res.data?.score);
+      if (!Number.isFinite(score)) {
+        throw new Error("The evaluator returned an incomplete result.");
+      }
+      const followUps = Array.isArray(res.data.follow_ups) ? res.data.follow_ups : [];
+      const result = {
+        verdict: "REVIEWED",
+        score: Math.max(0, Math.min(100, Math.round(score))),
+        feedback: String(res.data.critique || res.data.feedback || "AI review complete."),
+        follow_up: String(res.data.follow_up || followUps[0] || ""),
+        all_follow_ups: followUps,
       };
-      setVerdict(fallback);
-      onSubmitResult({ ...fallback, submittedCode: code });
+      setVerdict(result);
+      onSubmitResult({ ...result, submittedCode: code });
+    } catch (requestError) {
+      setSubmissionError(
+        requestError.code === "ECONNABORTED"
+          ? "AI code review took too long. Your code was not evaluated; please retry."
+          : requestError.response?.data?.detail
+            || "Could not evaluate this code. Check your connection and retry.",
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleNextQuestion = () => {
-    setCode("");
+    if (codeDraft === undefined) {
+      setLocalCode("");
+    }
     setVerdict(null);
     setFeedbackVisible(false);
     onNextQuestion();
@@ -265,7 +310,9 @@ export default function CodeEditor({
       ? "var(--green)"
       : verdict?.verdict === "PARTIAL"
         ? "var(--yellow)"
-        : "var(--red)";
+        : verdict?.verdict === "REVIEWED"
+          ? "var(--accent-2)"
+          : "var(--red)";
 
   return (
     <div
@@ -281,6 +328,7 @@ export default function CodeEditor({
         </span>
         <select
           className="select-input select-sm"
+          aria-label="Code language"
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
         >
@@ -340,27 +388,17 @@ export default function CodeEditor({
 
       {/* Code editor with Line Numbers */}
       <div className="editor-wrapper">
-        <div className="line-numbers" aria-hidden="true">
-          {Array.from({ length: lineCount }, (_, i) => (
-            <div key={i + 1} className="line-num">
-              {i + 1}
-            </div>
-          ))}
-        </div>
-        <textarea
-          ref={editorRef}
-          className="code-textarea"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          spellCheck={false}
-          placeholder={
-            isQuizMode
-              ? "# Write your solution here..."
-              : "# Use this scratch pad..."
-          }
-          wrap="off"
-        />
+        <Suspense fallback={<div role="status">Loading code editor…</div>}>
+          <CodeEditorSurface
+            value={code}
+            onChange={setCode}
+            language={language}
+            theme={theme}
+            ariaLabel={isQuizMode ? "Coding answer editor" : "Code scratch pad"}
+          />
+        </Suspense>
       </div>
+      {submissionError && <p className="form-error" role="alert">{submissionError}</p>}
 
       {/* Verdict card (quiz mode) */}
       {verdict && (
@@ -374,7 +412,9 @@ export default function CodeEditor({
                 ? "✅"
                 : verdict.verdict === "PARTIAL"
                   ? "🟡"
-                  : "❌"}{" "}
+                  : verdict.verdict === "REVIEWED"
+                    ? "ℹ️"
+                    : "❌"}{" "}
               {verdict.verdict}
             </span>
             <span className="verdict-score">{verdict.score}/100</span>

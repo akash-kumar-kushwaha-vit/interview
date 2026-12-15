@@ -1,22 +1,32 @@
-# Credentials & Secrets
-.env
-.env.local
-db_data/workspaces.sqlite3
-db_data/.workspace_auth_secret
+# Node.js dependencies
+node_modules/
 
-# Python caches
-__pycache__/
-*.py[cod]
-
-# Virtual Environments
+# Environment files
+.env.*
+!.env.example
 venv/
 env/
 .venv/
+# Logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.log
 
-# IDE specific files
-.vscode/
-.idea/
+# Build output
+dist/
+build/
+coverage/
 
-# Local model storage (optional)
-# *.bin
-# *.gguf
+# Framework output
+.next/
+.nuxt/
+.output/
+.vercel/
+
+# Tool caches
+.cache/
+.turbo/
+
+# TypeScript
+*.tsbuildinfo

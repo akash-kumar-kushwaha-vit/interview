@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
+import ThemeToggle from "../components/ThemeToggle";
 import "../styles/CodingAssessment.css";
+
+const CodeEditorSurface = lazy(() => import("../components/CodeEditorSurface"));
+
+const languageLabels = {
+  python: "Python 3",
+  cpp: "C++17",
+  java: "Java 17",
+};
 
 function useWorkspaceApi() {
   const { backendUrl, user } = useInterview();
@@ -42,6 +51,7 @@ function WorkspaceFrame({ title, children }) {
         </Link>
         <div className="coding-header-actions">
           <span>{user?.name || user?.email}</span>
+          <ThemeToggle />
           <button
             type="button"
             className="btn-ghost"
@@ -237,7 +247,7 @@ export function AssessmentBuilderPage() {
       {step === 0 && (
         <section className="builder-panel" aria-labelledby="test-details-title">
           <h2 id="test-details-title">Test details</h2>
-          <p className="muted-copy">Set the candidate instructions and time limit. Python is the supported execution language.</p>
+          <p className="muted-copy">Choose one language for every question in this assessment. Candidates and reference solutions use the selected language.</p>
           <div className="builder-form">
             <label className="builder-field">
               <span>Assessment title</span>
@@ -278,6 +288,8 @@ export function AssessmentBuilderPage() {
                   onChange={(event) => setAssessment({ ...assessment, language: event.target.value })}
                 >
                   <option value="python">Python 3</option>
+                  <option value="cpp">C++17</option>
+                  <option value="java">Java 17</option>
                 </select>
               </label>
             </div>
@@ -515,6 +527,7 @@ function resultLabel(status) {
     runtime_error: "⚠ Runtime error",
     timeout: "⚠ Timed out",
     output_limit: "⚠ Output limit exceeded",
+    compilation_error: "⚠ Compilation error",
     runner_unavailable: "⚠ Runner unavailable",
   };
   return labels[status] || status;
@@ -537,7 +550,7 @@ export function CandidateCodingWorkspace() {
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [clock, setClock] = useState(Date.now());
-  const { logout } = useInterview();
+  const { logout, theme } = useInterview();
   const navigate = useNavigate();
 
   const loadAttempt = useCallback(async () => {
@@ -701,11 +714,20 @@ export function CandidateCodingWorkspace() {
           <h1>{attempt.title}</h1>
         </div>
         <div className="candidate-header-actions">
+          <ThemeToggle />
           <div className={remainingSeconds < 300 ? "timer-warning" : "timer-display"} aria-live="polite">
             <span>Time remaining</span><strong>{formatTime(remainingSeconds)}</strong>
           </div>
           <div className="autosave-indicator" role="status">
-            {saveStates[question?.id] === "saving" ? "Saving…" : saveStates[question?.id] === "failed" ? "Save failed" : saveStates[question?.id] === "saved" ? "Saved" : "Autosave on"}
+            {saveStates[question?.id] === "saving" ? "Saving…" : saveStates[question?.id] === "failed" ? (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => question && saveAnswer(question.id, answers[question.id] || "")}
+              >
+                Couldn’t save — retry
+              </button>
+            ) : saveStates[question?.id] === "saved" ? "Saved" : "Autosave on"}
           </div>
           <button type="button" className="btn-ghost" onClick={() => { logout(); navigate("/", { replace: true }); }}>Sign out</button>
         </div>
@@ -760,19 +782,20 @@ export function CandidateCodingWorkspace() {
         <div className="coding-editor-stack">
           <section className={`coding-pane editor-pane ${mobileTab === "code" ? "mobile-active" : ""}`}>
             <div className="coding-pane-heading">
-              <div><h2>Code</h2><span>Python 3</span></div>
-              <span>{saveStates[question?.id] === "saving" ? "Saving…" : saveStates[question?.id] === "failed" ? "Save failed" : saveStates[question?.id] === "saved" ? "Saved" : ""}</span>
+              <div><h2>Code</h2><span>{languageLabels[attempt.language] || attempt.language}</span></div>
+              <span>{saveStates[question?.id] === "saving" ? "Saving…" : saveStates[question?.id] === "failed" ? "Couldn’t save — retry" : saveStates[question?.id] === "saved" ? "Saved" : ""}</span>
             </div>
-            <label className="sr-only" htmlFor="candidate-code">Python code for {question?.title || "current question"}</label>
-            <textarea
-              id="candidate-code"
-              className="candidate-code-editor"
-              spellCheck="false"
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={question ? answers[question.id] || "" : ""}
-              onChange={(event) => question && setAnswers((current) => ({ ...current, [question.id]: event.target.value }))}
-            />
+            <label className="sr-only" htmlFor="candidate-code">{languageLabels[attempt.language] || attempt.language} code for {question?.title || "current question"}</label>
+            <Suspense fallback={<div role="status">Loading code editor…</div>}>
+              <CodeEditorSurface
+                value={question ? answers[question.id] || "" : ""}
+                onChange={(value) => question && setAnswers((current) => ({ ...current, [question.id]: value }))}
+                language={attempt.language || "python"}
+                theme={theme}
+                ariaLabel={`${languageLabels[attempt.language] || attempt.language} code for ${question?.title || "current question"}`}
+                className="candidate-code-editor"
+              />
+            </Suspense>
             <div className="editor-actions">
               <button type="button" className="btn-primary run-code-button" onClick={runCode} disabled={!question || submitting || running}>
                 {running ? "Running…" : "Run code"}
@@ -785,7 +808,16 @@ export function CandidateCodingWorkspace() {
             {runMode === "custom" && (
               <label className="custom-input-field">
                 <span>Custom stdin</span>
-                <textarea className="text-input code-textarea" rows={4} value={customInput} onChange={(event) => setCustomInput(event.target.value)} />
+                <textarea
+                  className="text-input code-textarea"
+                  rows={4}
+                  value={customInput}
+                  onChange={(event) => setCustomInput(event.target.value)}
+                  placeholder="Enter stdin exactly as your program expects it, one line at a time."
+                  spellCheck="false"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                />
               </label>
             )}
           </section>

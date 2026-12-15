@@ -1,0 +1,50 @@
+[
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_0",
+    "text": "AKASHKUMAR KUSHWAHA\nSDE Intern  |  Full Stack (MERN) Developer\nPune, Maharashtra, India\n+91 9326076637\nkushwahaakash0051@gmail.com\nLinkedIn   •   GitHub   •   Portfolio\nB.Tech Computer Science (Data Science) student at VIT Pune (CGPA 8.56) with a strong base in data structures,\nalgorithms, DBMS and OOP, and 400+ LeetCode problems solved. I build and deploy full-stack apps with React,\nNode.js, Express and MongoDB: secure auth, REST APIs, real-time features. I also ship AI/ML-backed products in Py",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_1",
+    "text": "features. I also ship AI/ML-backed products in Python.\nLooking for an SDE or Full Stack internship to build reliable, scalable software with a strong engineering team.\nTECHNICAL SKILLS\nLanguagesC++, Python, JavaScript, SQL\nFront-EndReact.js, HTML5, CSS3, Responsive Design, REST API Integration\nBack-EndNode.js, Express.js, Flask, MongoDB, RESTful APIs, Auth (OAuth, JWT)\nAI / MLTensorFlow, Keras, OpenCV, CNN Image Classification, Roboflow\nCloud & ToolsAWS, Git, GitHub, Postman, Socket.IO, Cloudin",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_2",
+    "text": "ToolsAWS, Git, GitHub, Postman, Socket.IO, Cloudinary, CI/CD basics\nCore CSData Structures & Algorithms, DBMS, Object-Oriented Programming\nPROJECTS\nHelloApp: Real-Time Chat Application  •  Live Demo  Repo\nReact 19 • Node.js • Express • MongoDB • Socket.IO\n•\nBuilt a full-stack real-time chat platform with one-to-one and group messaging, video calling and media sharing.\n•\nImplemented Google OAuth, email verification, link previews and Cloudinary-based file storage.\nSkin Disease Detection System\nPy",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_3",
+    "text": "sed file storage.\nSkin Disease Detection System\nPython • TensorFlow/Keras • Flask • AWS\n•\nDeveloped an AI-powered web app that detects and classifies common skin diseases from uploaded skin images using\ndeep learning.\n•\nBuilt the image-classification model in TensorFlow/Keras, served through a Flask backend, with a responsive upload and\nresults UI.\n•\nApplied image preprocessing and model optimization to improve accuracy and reliability; deployed on AWS for scalable\ninference.\nLost & Found Web Pl",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_4",
+    "text": "on AWS for scalable\ninference.\nLost & Found Web Platform  •  Live Demo\nMERN Stack\n•\nBuilt and deployed an app where students report, search and recover lost items, in real-world use.\n•\nImplemented secure authentication, user dashboards and real-time chat; responsive across devices.\nRestaurant E-Commerce Website  •  Repo\nMERN Stack • Payment Gateway • Admin Panel\n•\nBuilt a food ordering platform with authentication, cart, order tracking and an admin dashboard.\n•\nIntegrated a secure payment gatewa",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_5",
+    "text": "in dashboard.\n•\nIntegrated a secure payment gateway with a responsive UI.\nSoybean Seed Hole Detection  •  Repo\nPython • OpenCV • Machine Learning\n•\nBuilt a computer vision system to detect defects in soybean seeds for agricultural quality control.\n•\nContributed to the web interface and deployment; the solution is patent filed.\nEDUCATION\nVishwakarma Institute of Technology (VIT), Pune\nB.Tech, Computer Science & Engineering (Data Science)\nCGPA 8.56\nHigher Secondary Certificate (12th), Maharashtra",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_6",
+    "text": "Higher Secondary Certificate (12th), Maharashtra State Board\nMHT-CET: 98 percentile  •  JEE Mains: 89 percentile\n78.8%\nACHIEVEMENTS, LEADERSHIP & INTERESTS\n•\nPatent filed for Soybean Seed Hole Detection (agricultural quality-control solution)\n•\n400+ problems solved on LeetCode  •  Attended the AIML Workshop at IIT Bombay\n•\nVolunteer, Personality Development (PD) Club, VIT Pune\n•\nInterests: Kabaddi, Football, Problem Solving, Machine Learning Research",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  },
+  {
+    "id": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf_7",
+    "text": "earch",
+    "source": "Akashkumar_Kushwaha_Resume_SDE_FullStack.pdf",
+    "type": "resume"
+  }
+]

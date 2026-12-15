@@ -3,7 +3,7 @@
 IntelliView Pro is an AI-powered interview platform built to simulate both HR/behavioral interviews and technical coding interviews. It uses resume analysis, retrieval-augmented generation (RAG), and LLM-based evaluation to personalize the interview flow and generate automated feedback reports.
 
 This project is split into two major parts:
-- Backend: Python + FastAPI
+- Backend: Node.js + Express
 - Frontend: React + Vite
 
 ---
@@ -26,15 +26,13 @@ In short, this project acts like a smart interview assistant that can adapt ques
 ## What technologies are used
 
 ### Backend
-- Python
-- FastAPI
-- Uvicorn
-- ChromaDB for vector storage
-- Groq for LLM-powered interview generation and evaluation
-- Google GenAI for additional AI features
-- PyPDF2 + python-docx for resume parsing
-- HTTPX for calling local or remote AI APIs
-- Python-dotenv for environment variables
+- Node.js
+- Express
+- SQLite with better-sqlite3
+- Groq SDK for interview generation and evaluation
+- Google Identity Services verification
+- pdf-parse and mammoth for resume parsing
+- dotenv for environment variables
 
 ### Frontend
 - React
@@ -56,10 +54,10 @@ In short, this project acts like a smart interview assistant that can adapt ques
 A user uploads a resume from the frontend.
 
 Backend flow:
-- File is received by FastAPI upload endpoint
+- File is received by the Express upload endpoint
 - Text is extracted from the file
 - Content is split into chunks
-- Each chunk is stored in ChromaDB
+- Each chunk is stored in the local RAG JSON index
 
 This helps the system later retrieve relevant resume information about the candidate's experience, skills, and role fit.
 
@@ -109,38 +107,17 @@ This report is assembled using transcript data, technical critiques, and perform
 ```text
 interview/
 ├── backend/
-│   ├── main.py
-│   ├── orchestrator.py
-│   ├── prompts.py
-│   ├── question.json
-│   ├── requirements.txt
+│   ├── package.json
+│   ├── src/
+│   │   ├── app.js
+│   │   ├── ai.js
+│   │   └── db.js
 │   ├── .env
-│   ├── core/
-│   │   └── config.py
 │   ├── db_data/
-│   ├── intelligence/
-│   │   ├── nlp_processor.py
-│   │   └── rag_engine.py
-│   ├── models/
-│   │   └── schemas.py
-│   ├── modules/
-│   │   ├── nlp/
-│   │   ├── rag/
-│   │   └── reporting/
-│   ├── routes/
-│   │   ├── auth.py
-│   │   ├── interview.py
-│   │   ├── report.py
-│   │   ├── technical.py
-│   │   └── voice.py
-│   ├── services/
-│   │   ├── interview_service.py
-│   │   ├── report_service.py
-│   │   ├── technical_service.py
-│   │   └── voice_service.py
-│   └── utils/
-│       ├── helpers.py
-│       └── voice_utils.py
+│   └── runner/
+│       ├── compose.yaml
+│       ├── service/
+│       └── sandbox/
 │
 ├── frontend/
 │   ├── package.json
@@ -160,7 +137,7 @@ interview/
 
 ## Important backend APIs
 
-The app exposes several APIs via FastAPI.
+The app exposes several APIs via Express.
 
 Examples:
 - `/` - health check
@@ -192,8 +169,8 @@ If you want to use local LM Studio for code/report analysis, make sure your loca
 ### 1. Backend
 ```bash
 cd interview/backend
-pip install -r requirements.txt
-python main.py
+npm install
+npm start
 ```
 
 By default, the backend runs on:
@@ -239,7 +216,7 @@ Useful routes:
 - `/company/setup` - create a new company workspace
 
 Run the backend and frontend using the setup commands above. Backend workspace API
-checks can be run with `cd interview/backend && .venv\Scripts\python -m unittest -v test_workspaces`.
+API checks can be run with `cd interview/backend && npm test`.
 The frontend production bundle can be checked with `cd interview/frontend && npm run build`.
 
 ## Coding assessments
@@ -256,11 +233,14 @@ Candidate and reference programs use this execution contract:
 - Read input from stdin and write output to stdout.
 - CRLF and CR line endings are normalized to LF before comparison. Spaces and trailing
   newlines remain significant.
-- The isolated runner enforces a 3-second execution limit, 256 MiB container memory,
-  half a CPU core, 32 processes, no network, a read-only root filesystem, and a 64 KiB
-  limit on each output stream. Syntax errors, runtime errors, timeouts, output limits,
-  wrong answers, and runner outages are reported separately.
-- Candidate code runs only in ephemeral Docker sandbox containers, never in the FastAPI
+- The isolated runner supports Python 3, C++17, and Java 17. Compiled languages have a
+  15-second compile limit and all programs have a 3-second execution limit. Each
+  sandbox has 256 MiB memory, half a CPU core, 32 processes, no network, a read-only
+  root filesystem, and ephemeral scratch mounts. C++ binaries run from a separate
+  temporary executable mount; candidate code remains non-root and isolated.
+- Syntax errors, runtime errors, timeouts, output limits, wrong answers, and runner
+  outages are reported separately.
+- Candidate code runs only in ephemeral Docker sandbox containers, never in the Node.js
   process. The runner service requires access to the Docker socket; keep it on a trusted
   host and do not expose its port publicly.
 
@@ -272,20 +252,22 @@ $env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
 docker compose -f backend/runner/compose.yaml up --build
 ```
 
-In a second PowerShell window, use the same key when starting FastAPI:
+In a second PowerShell window, use the same key when starting the Node.js backend:
 
 ```powershell
 $env:RUNNER_URL = "http://127.0.0.1:8090"
 $env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
 Set-Location backend
-.\.venv\Scripts\python.exe main.py
+npm install
+npm start
 ```
 
-The runner builds `intelliview-python-sandbox:latest` on startup if the sandbox image
+The runner builds `intelliview-coding-sandbox:latest` on startup if the sandbox image
 does not exist. The runner API listens on localhost port 8090. If Docker is stopped or
 the runner environment is missing, Run and Publish report an actionable unavailable
 state; answer autosaves remain stored and submission is not finalized or assigned zero
-marks. Python 3 is the only language currently offered for these assessments.
+marks. Each assessment selects one language for its questions, reference solutions,
+and candidate editor.
 
 The SQLite upgrade is additive: it adds assessment instructions/language/version
 metadata, immutable published snapshots, coding questions/test cases, attempt timers
@@ -299,7 +281,7 @@ Run workspace and coding API tests with:
 
 ```powershell
 Set-Location backend
-.\.venv\Scripts\python.exe -m unittest -v test_workspaces test_coding_assessments
+npm test
 ```
 
 Build the frontend with:
@@ -314,7 +296,7 @@ npm run build
 ## Typical flow of the app
 
 1. Candidate uploads resume
-2. Resume text is extracted and stored in ChromaDB
+2. Resume text is extracted and stored in the local RAG index
 3. Candidate starts interview
 4. HR or technical questions are generated using resume context + LLM
 5. The system tracks history and personalization

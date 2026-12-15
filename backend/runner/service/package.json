@@ -1,0 +1,12 @@
+{
+  "name": "intelliview-code-runner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "dockerode": "^4.0.9",
+    "express": "^5.1.0"
+  }
+}

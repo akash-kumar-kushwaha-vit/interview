@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
+import ThemeToggle from "../components/ThemeToggle";
 import "../styles/Workspace.css";
 
 function useWorkspaceApi() {
@@ -24,6 +25,7 @@ function WorkspaceHeader({ workspace, title, description }) {
       </Link>
       <div className="header-account">
         <span>{user?.name || user?.email}</span>
+        <ThemeToggle />
         <button
           type="button"
           className="btn-ghost"
@@ -373,6 +375,7 @@ export function CandidateDashboard() {
   const { backendUrl, headers } = useWorkspaceApi();
   const { setUser, user } = useInterview();
   const [assignments, setAssignments] = useState([]);
+  const [activeInterviews, setActiveInterviews] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [invite, setInvite] = useState("");
@@ -385,8 +388,12 @@ export function CandidateDashboard() {
     setLoading(true);
     setError("");
     try {
-      const response = await axios.get(`${backendUrl}/api/workspaces/assignments`, { headers });
-      setAssignments(response.data);
+      const [assignmentsRes, activeRes] = await Promise.all([
+        axios.get(`${backendUrl}/api/workspaces/assignments`, { headers }),
+        axios.get(`${backendUrl}/api/interview/sessions`, { headers }).catch(() => ({ data: [] })),
+      ]);
+      setAssignments(assignmentsRes.data);
+      setActiveInterviews(Array.isArray(activeRes.data) ? activeRes.data : []);
     } catch (requestError) {
       setError(requestError.response?.data?.detail || "Unable to load assigned tests.");
     } finally {
@@ -461,6 +468,37 @@ export function CandidateDashboard() {
       title="Your assigned tests"
       description="Tests assigned to your account appear here."
     >
+      <div className="section-toolbar">
+        <h2>Interview &amp; assessments</h2>
+        <div className="toolbar-actions">
+          <Link className="btn-ghost" to="/candidate/reports">Report history</Link>
+          <Link className="btn-primary create-button" to="/practice">Practice interview</Link>
+        </div>
+      </div>
+      {activeInterviews.length > 0 && (
+        <section className="history-block" aria-labelledby="candidate-resume-title">
+          <div className="history-block-heading">
+            <h2 id="candidate-resume-title">Active interview in progress</h2>
+            <p>Pick up where you left off with your latest saved answer and code draft.</p>
+          </div>
+          <div className="assignment-list">
+            {activeInterviews.map((session) => (
+              <article className="workspace-row" key={session.id}>
+                <div className="row-main">
+                  <h3>{session.job_role} · {session.interview_type === "technical" ? "Technical Round" : "HR Round"}</h3>
+                  <p>{session.is_closed_book ? "Closed-book round" : "Standard interview round"}</p>
+                </div>
+                <div className="row-actions">
+                  <span className="status-badge status-in_progress">In progress</span>
+                  <Link className="btn-primary resume-button" to={`/interview?session=${encodeURIComponent(session.id)}`}>
+                    Resume interview
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
       {loading ? (
         <p className="workspace-message" role="status">Loading assigned tests…</p>
