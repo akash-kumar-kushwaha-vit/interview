@@ -536,6 +536,20 @@ export function registerInterviewRoutes(app, deps) {
 
         if (insertResult.changes === 1) {
           db.prepare(`
+            INSERT OR IGNORE INTO proctoring_events
+            (id, session_id, assignment_id, candidate_email, event_type, episode_id,
+             event_status, review_status, contributes_warning, duration_ms, metadata_json, created_at)
+            VALUES (?, ?, NULL, ?, 'TAB_SWITCH', ?, 'confirmed', 'pending', 1, ?, ?, ?)
+          `).run(
+            crypto.randomUUID(),
+            row.id,
+            req.user.email,
+            eventId,
+            Math.floor(hiddenDurationMs),
+            JSON.stringify({ round_phase: `${row.phase}:${row.technical_phase}` }),
+            now,
+          );
+          db.prepare(`
             UPDATE interview_sessions
             SET tab_warning_count = tab_warning_count + 1, updated_at = ?
             WHERE id = ? AND candidate_email = ?
@@ -552,6 +566,111 @@ export function registerInterviewRoutes(app, deps) {
       })();
 
       res.json(outcome);
+    } finally {
+      db.close();
+    }
+  });
+
+  app.post("/api/interview/sessions/:sessionId/proctoring-events", requireUser, (req, res) => {
+    const allowedTypes = new Set([
+      "FACE_MISSING",
+      "MULTIPLE_FACES",
+      "TAB_SWITCH",
+      "SCREENSHOT_ATTEMPT",
+      "CLIPBOARD_ATTEMPT",
+      "CAMERA_UNAVAILABLE",
+      "DETECTION_UNAVAILABLE",
+    ]);
+    const eventType = String(req.body?.event_type || "").trim();
+    const episodeId = String(req.body?.episode_id || "").trim();
+    const eventId = String(req.body?.event_id || episodeId || "").trim();
+    if (!allowedTypes.has(eventType)) throw httpError(422, "Unsupported proctoring event type.");
+    if (!episodeId || episodeId.length > 120) throw httpError(422, "A valid episode_id is required.");
+    if (!eventId || eventId.length > 120) throw httpError(422, "A valid event_id is required.");
+
+    const durationMs = Number(req.body?.duration_ms || 0);
+    if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86400000) {
+      throw httpError(422, "Duration is out of range.");
+    }
+
+    const db = connectDatabase();
+    try {
+      const row = getOwnedSession(db, req.params.sessionId, req.user.email, httpError);
+      if (row.status !== "in_progress") throw httpError(409, "Interview session is no longer active.");
+      if (!row.is_closed_book || !row.closed_book_active || row.phase === "done" || row.technical_phase === "done") {
+        throw httpError(409, "Proctoring events apply only during an active closed-book round.");
+      }
+
+      const contributes = eventType === "CLIPBOARD_ATTEMPT" || eventType === "CAMERA_UNAVAILABLE" || eventType === "DETECTION_UNAVAILABLE"
+        ? 0
+        : (req.body?.contributes_warning === false ? 0 : 1);
+      const now = Math.floor(Date.now() / 1000);
+      const outcome = db.transaction(() => {
+        let metadata = {};
+        try {
+          metadata = req.body?.metadata && typeof req.body.metadata === "object"
+            ? req.body.metadata
+            : {};
+        } catch {
+          metadata = {};
+        }
+        const insert = db.prepare(`
+          INSERT OR IGNORE INTO proctoring_events
+          (id, session_id, assignment_id, candidate_email, event_type, episode_id,
+           event_status, review_status, contributes_warning, duration_ms, metadata_json, created_at)
+          VALUES (?, ?, NULL, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+        `).run(
+          eventId,
+          row.id,
+          req.user.email,
+          eventType,
+          episodeId,
+          String(req.body?.event_status || "confirmed").slice(0, 32),
+          contributes,
+          Math.floor(durationMs),
+          JSON.stringify(metadata),
+          now,
+        );
+        if (insert.changes === 1 && contributes === 1) {
+          db.prepare(`
+            UPDATE interview_sessions
+            SET tab_warning_count = tab_warning_count + 1, updated_at = ?
+            WHERE id = ? AND candidate_email = ?
+          `).run(now, row.id, req.user.email);
+        }
+        const updated = db.prepare("SELECT tab_warning_count FROM interview_sessions WHERE id = ?").get(row.id);
+        return {
+          session_id: row.id,
+          warning_count: Number(updated?.tab_warning_count || 0),
+          recorded: insert.changes === 1,
+          duplicate: insert.changes === 0,
+        };
+      })();
+      res.json(outcome);
+    } finally {
+      db.close();
+    }
+  });
+
+  app.get("/api/interview/sessions/:sessionId/proctoring-events", requireUser, (req, res) => {
+    const db = connectDatabase();
+    try {
+      const row = getOwnedSession(db, req.params.sessionId, req.user.email, httpError);
+      const events = db.prepare(`
+        SELECT id, event_type, episode_id, event_status, review_status,
+               contributes_warning, duration_ms, metadata_json, created_at
+        FROM proctoring_events
+        WHERE session_id = ? AND candidate_email = ?
+        ORDER BY created_at DESC, id DESC
+      `).all(row.id, req.user.email);
+      res.json({
+        warning_count: Number(row.tab_warning_count || 0),
+        events: events.map((event) => ({
+          ...event,
+          metadata: parseJsonSafe(event.metadata_json, {}),
+          metadata_json: undefined,
+        })),
+      });
     } finally {
       db.close();
     }

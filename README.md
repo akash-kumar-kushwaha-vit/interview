@@ -90,6 +90,13 @@ For coding rounds, the app can:
 - analyze submitted code
 - ask conceptual follow-up questions
 - score the candidate's understanding of algorithms, complexity, and clean coding
+- evaluate code written in Python, JavaScript, Java, C++, Go, or Rust
+
+Closed-book proctoring records confirmed tab switches after the existing
+10-second threshold and reports supported screenshot-key attempts for review.
+Browsers do not provide reliable visibility into operating-system screenshots,
+so screenshot monitoring is best-effort and cannot prevent every capture method.
+Raw camera frames are processed locally and are not uploaded or persisted.
 
 ### 5. Report generation
 After the interview is complete, the backend produces a structured report with:

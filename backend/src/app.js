@@ -367,25 +367,56 @@ app.post("/api/technical/generate-questions", async (req, res) => {
 });
 
 app.post("/api/technical/submit-code-answer", async (req, res) => {
-  const { question, code, job_role: role, lm_studio_url: lmUrl } = req.body;
-  const prompt = `Evaluate this coding solution.\nProblem: ${question}\nCode:\n${code}\nReturn JSON: {score, critique, follow_ups, suggestions}.`;
-  try {
-    const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 500 });
-    const parsed = parseJson(completion.choices[0].message.content);
-    if (parsed) return res.json(parsed);
-  } catch {
-    res.status(503).json({ detail: "Code evaluation is temporarily unavailable. Your code has not been evaluated." });
+  const question = String(req.body?.question || "").trim();
+  const code = String(req.body?.code || "");
+  const language = String(req.body?.language || "").trim().toLowerCase();
+  const role = String(req.body?.job_role || "Software Engineer").trim();
+  if (!question || !code.trim()) throw httpError(422, "A coding question and non-empty code are required.");
+  if (!new Set(["python", "javascript", "java", "cpp", "go", "rust"]).has(language)) {
+    throw httpError(422, "Choose Python, JavaScript, Java, C++, Go, or Rust.");
   }
+  if (Buffer.byteLength(code, "utf8") > 32000) throw httpError(422, "Submitted code exceeds the 32,000-byte limit.");
+  const prompt = `Evaluate this ${language} coding solution for a ${role} interview. Interpret syntax and standard library usage as ${language}; do not assume Python or another language. Assess correctness, edge cases, time/space complexity, and code quality from the supplied question and source. Do not claim that code was executed. Return only valid JSON with score (0-100), critique, follow_ups (array), and suggestions (array).\nProblem:\n${question}\nLanguage: ${language}\nCode:\n${code}`;
+  let completion;
+  try {
+    completion = await queryGroq(
+      [{ role: "system", content: "Return only valid JSON with a numeric score from 0 to 100 and concise actionable feedback." }, { role: "user", content: prompt }],
+      { maxTokens: 700, temperature: 0.1, timeoutMs: 65_000 },
+    );
+  } catch {
+    return res.status(503).json({ detail: "Code evaluation is temporarily unavailable. Your editor contents are unchanged; please retry." });
+  }
+  const parsed = parseJson(completion.choices?.[0]?.message?.content);
+  if (!parsed || !Number.isFinite(Number(parsed.score))) {
+    return res.status(502).json({ detail: "The AI evaluator returned an unreadable result. Your editor contents are unchanged; please retry the review." });
+  }
+  return res.json({
+    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score)))),
+    critique: String(parsed.critique || parsed.feedback || "Review completed."),
+    follow_ups: Array.isArray(parsed.follow_ups) ? parsed.follow_ups.map(String) : [],
+    suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.map(String) : [],
+  });
 });
 
 app.post("/api/technical/analyze-code-and-ask", async (req, res) => {
-  const prompt = `Analyze this code for correctness, complexity, edge cases, and follow-up interview questions.\nCode:\n${req.body.code}\nReturn JSON: {analysis, follow_up_question}.`;
+  const language = String(req.body?.language || "").trim().toLowerCase();
+  const code = String(req.body?.code || "");
+  if (!new Set(["python", "javascript", "java", "cpp", "go", "rust"]).has(language)) {
+    throw httpError(422, "Choose Python, JavaScript, Java, C++, Go, or Rust.");
+  }
+  if (!code.trim()) throw httpError(422, "Non-empty code is required for analysis.");
+  const prompt = `Analyze this ${language} code for correctness, complexity, edge cases, and follow-up interview questions. Interpret syntax in ${language}; do not assume Python. Do not claim the code was executed.\nCode:\n${code}\nReturn only JSON: {analysis, interviewer_question}.`;
   try {
     const completion = await queryGroq([{ role: "system", content: "Return only valid JSON." }, { role: "user", content: prompt }], { maxTokens: 500 });
     const parsed = parseJson(completion.choices[0].message.content);
-    if (parsed) return res.json(parsed);
+    if (!parsed) return res.status(502).json({ detail: "The AI analysis returned an unreadable result. Please retry." });
+    return res.json({
+      analysis: String(parsed.analysis || ""),
+      interviewer_question: String(parsed.interviewer_question || parsed.follow_up_question || ""),
+      technical_critique_hidden: parsed.technical_critique_hidden || parsed.analysis || "",
+    });
   } catch {
-    res.status(503).json({ detail: "Code analysis is temporarily unavailable. Please retry shortly." });
+    return res.status(503).json({ detail: "Code analysis is temporarily unavailable. Please retry shortly." });
   }
 });
 
@@ -847,6 +878,104 @@ app.post("/api/workspaces/assignments/:assignmentId/coding/run", candidateOnly, 
     results.push({ case_id: testCase.id, position: testCase.position, input: testCase.input_text, expected_output: testCase.expected_output, actual_output: execution.stdout || "", error: execution.stderr || "", status: executionStatus(execution, testCase.expected_output), duration_ms: execution.duration_ms || 0 });
   }
   res.json({ mode: "samples", results });
+});
+
+app.post("/api/workspaces/assignments/:assignmentId/proctoring-events", candidateOnly, (req, res) => {
+  const allowedTypes = new Set(["FACE_MISSING", "MULTIPLE_FACES", "TAB_SWITCH", "SCREENSHOT_ATTEMPT", "CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE"]);
+  const eventType = String(req.body?.event_type || "").trim();
+  const episodeId = String(req.body?.episode_id || "").trim();
+  const eventId = String(req.body?.event_id || episodeId || "").trim();
+  if (!allowedTypes.has(eventType) || !episodeId || episodeId.length > 120 || !eventId || eventId.length > 120) {
+    throw httpError(422, "A valid event type and episode id are required.");
+  }
+  const durationMs = Number(req.body?.duration_ms || 0);
+  if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86400000) {
+    throw httpError(422, "Duration is out of range.");
+  }
+  const db = connectDatabase();
+  try {
+    const assignment = db.prepare("SELECT id, candidate_email, status FROM assignments WHERE id = ? AND candidate_email = ?")
+      .get(req.params.assignmentId, req.user.email);
+    if (!assignment) throw httpError(404, "Assignment not found.");
+    if (assignment.status !== "in_progress") throw httpError(409, "This coding assessment is not active.");
+
+    const contributes = !["CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE"].includes(eventType)
+      ? (req.body?.contributes_warning === false ? 0 : 1)
+      : 0;
+    const now = Math.floor(Date.now() / 1000);
+    let metadata = {};
+    if (req.body?.metadata && typeof req.body.metadata === "object") metadata = req.body.metadata;
+    const outcome = db.transaction(() => {
+      const insert = db.prepare(`
+        INSERT OR IGNORE INTO proctoring_events
+        (id, session_id, assignment_id, candidate_email, event_type, episode_id,
+         event_status, review_status, contributes_warning, duration_ms, metadata_json, created_at)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+      `).run(
+        eventId,
+        assignment.id,
+        req.user.email,
+        eventType,
+        episodeId,
+        String(req.body?.event_status || "confirmed").slice(0, 32),
+        contributes,
+        Math.floor(durationMs),
+        JSON.stringify(metadata),
+        now,
+      );
+      const warningCount = Number(db.prepare(`
+        SELECT COALESCE(SUM(contributes_warning), 0) AS warning_count
+        FROM proctoring_events WHERE assignment_id = ?
+      `).get(assignment.id).warning_count || 0);
+      return { assignment_id: assignment.id, warning_count: warningCount, recorded: insert.changes === 1, duplicate: insert.changes === 0 };
+    })();
+    res.json(outcome);
+  } finally {
+    db.close();
+  }
+});
+
+app.get("/api/workspaces/assignments/:assignmentId/proctoring-events", candidateOnly, (req, res) => {
+  const db = connectDatabase();
+  try {
+    const assignment = db.prepare("SELECT id, candidate_email FROM assignments WHERE id = ? AND candidate_email = ?")
+      .get(req.params.assignmentId, req.user.email);
+    if (!assignment) throw httpError(404, "Assignment not found.");
+    const events = db.prepare(`
+      SELECT id, event_type, episode_id, event_status, review_status,
+             contributes_warning, duration_ms, metadata_json, created_at
+      FROM proctoring_events WHERE assignment_id = ? ORDER BY created_at DESC, id DESC
+    `).all(assignment.id);
+    res.json({
+      warning_count: events.reduce((sum, event) => sum + Number(event.contributes_warning || 0), 0),
+      events: events.map((event) => ({ ...event, metadata: JSON.parse(event.metadata_json || "{}") })),
+    });
+  } finally {
+    db.close();
+  }
+});
+
+app.get("/api/workspaces/submissions/:assignmentId/proctoring-events", recruiterOnly, (req, res) => {
+  const db = connectDatabase();
+  try {
+    const owned = db.prepare(`
+      SELECT assignments.id
+      FROM assignments JOIN assessments ON assessments.id = assignments.assessment_id
+      WHERE assignments.id = ? AND assessments.company_id = ?
+    `).get(req.params.assignmentId, req.user.company_id);
+    if (!owned) throw httpError(404, "Submission not found.");
+    const events = db.prepare(`
+      SELECT id, event_type, episode_id, event_status, review_status,
+             contributes_warning, duration_ms, metadata_json, created_at
+      FROM proctoring_events WHERE assignment_id = ? ORDER BY created_at DESC, id DESC
+    `).all(owned.id);
+    res.json({
+      warning_count: events.reduce((sum, event) => sum + Number(event.contributes_warning || 0), 0),
+      events: events.map((event) => ({ ...event, metadata: JSON.parse(event.metadata_json || "{}") })),
+    });
+  } finally {
+    db.close();
+  }
 });
 
 app.post("/api/workspaces/assignments/:assignmentId/coding/submit", candidateOnly, async (req, res) => {

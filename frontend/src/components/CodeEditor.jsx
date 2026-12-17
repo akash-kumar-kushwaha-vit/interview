@@ -268,7 +268,7 @@ export default function CodeEditor({
           language,
           job_role: jobRole,
         },
-        { timeout: 35_000 },
+        { timeout: 75_000 },
       );
       const score = Number(res.data?.score);
       if (!Number.isFinite(score)) {
@@ -287,7 +287,7 @@ export default function CodeEditor({
     } catch (requestError) {
       setSubmissionError(
         requestError.code === "ECONNABORTED"
-          ? "AI code review took too long. Your code was not evaluated; please retry."
+          ? "AI code review is taking longer than expected. Your editor contents are unchanged; please retry."
           : requestError.response?.data?.detail
             || "Could not evaluate this code. Check your connection and retry.",
       );

@@ -3,6 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 import { useInterview } from "../store/interviewStore";
 import ThemeToggle from "../components/ThemeToggle";
+import { useProctoringEvents } from "../hooks/useProctoringEvents";
+import { useFaceDetection } from "../hooks/useFaceDetection";
+import { useClipboardRestriction } from "../hooks/useClipboardRestriction";
+import { ProctoringStatus, ProctoringWarningDialog, ClipboardNotice } from "../components/ProctoringStatus";
+import { createEpisodeId } from "../utils/proctoringConfig";
 import "../styles/CodingAssessment.css";
 
 const CodeEditorSurface = lazy(() => import("../components/CodeEditorSurface"));
@@ -550,8 +555,39 @@ export function CandidateCodingWorkspace() {
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [clock, setClock] = useState(Date.now());
-  const { logout, theme } = useInterview();
+  const { logout, theme, user } = useInterview();
   const navigate = useNavigate();
+  const [proctorWarningMessage, setProctorWarningMessage] = useState("");
+  const codingProctorActive = Boolean(attempt?.status === "in_progress" && user?.access_token);
+  const proctoringEvents = useProctoringEvents({
+    active: codingProctorActive,
+    assignmentId,
+    backendUrl,
+    accessToken: user?.access_token || "",
+  });
+  const faceDetection = useFaceDetection({
+    active: codingProctorActive,
+    persistEvent: proctoringEvents.persistEvent,
+    onWarning: (message) => setProctorWarningMessage(message),
+  });
+  const clipboardRestriction = useClipboardRestriction({
+    active: codingProctorActive,
+    onRestrictedAction: ({ actionType, metadata }) => {
+      const screenshotAttempt = actionType === "screenshot_attempt";
+      proctoringEvents.persistEvent({
+        eventId: createEpisodeId("clipboard"),
+        episodeId: createEpisodeId("clipboard_episode"),
+        eventType: screenshotAttempt ? "SCREENSHOT_ATTEMPT" : "CLIPBOARD_ATTEMPT",
+        durationMs: 0,
+        metadata: { action_type: actionType, ...metadata },
+        contributesWarning: screenshotAttempt,
+        eventStatus: "reviewable",
+      });
+      if (screenshotAttempt) {
+        setProctorWarningMessage("A screenshot key was detected. Browser-based monitoring cannot detect every screenshot method.");
+      }
+    },
+  });
 
   const loadAttempt = useCallback(async () => {
     setLoading(true);
@@ -732,6 +768,23 @@ export function CandidateCodingWorkspace() {
           <button type="button" className="btn-ghost" onClick={() => { logout(); navigate("/", { replace: true }); }}>Sign out</button>
         </div>
       </header>
+      {codingProctorActive && (
+        <>
+          <ProctoringStatus
+            videoRef={faceDetection.videoRef}
+            status={faceDetection.status}
+            message={faceDetection.message}
+            remainingMs={faceDetection.remainingMs}
+            warningCount={proctoringEvents.warningCount}
+          />
+          <ProctoringWarningDialog
+            warning={proctorWarningMessage}
+            warningCount={proctoringEvents.warningCount}
+            onAcknowledge={() => setProctorWarningMessage("")}
+          />
+          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
+        </>
+      )}
       {attempt.instructions && <p className="candidate-instructions">{attempt.instructions}</p>}
       <nav className="coding-mobile-tabs" aria-label="Coding workspace panels">
         {["problem", "code", "results"].map((tab) => (
@@ -740,7 +793,7 @@ export function CandidateCodingWorkspace() {
           </button>
         ))}
       </nav>
-      <div className="coding-layout">
+      <div className="coding-layout" data-closed-book-restricted={codingProctorActive ? "true" : "false"}>
         <section className={`coding-pane problem-pane ${mobileTab === "problem" ? "mobile-active" : ""}`}>
           <div className="question-switcher">
             {questions.map((item, index) => (
@@ -934,12 +987,16 @@ export function CompanySubmissionDetailPage() {
   const { assignmentId } = useParams();
   const { backendUrl, headers } = useWorkspaceApi();
   const [submission, setSubmission] = useState(null);
+  const [proctorEvents, setProctorEvents] = useState({ warning_count: 0, events: [] });
   const [error, setError] = useState("");
 
   useEffect(() => {
     axios.get(`${backendUrl}/api/workspaces/submissions/${assignmentId}`, { headers })
       .then((response) => setSubmission(response.data))
       .catch((requestError) => setError(errorText(requestError)));
+    axios.get(`${backendUrl}/api/workspaces/submissions/${assignmentId}/proctoring-events`, { headers })
+      .then((response) => setProctorEvents(response.data))
+      .catch(() => setProctorEvents({ warning_count: 0, events: [] }));
   }, [assignmentId, backendUrl, headers]);
 
   return (
@@ -953,6 +1010,26 @@ export function CompanySubmissionDetailPage() {
             <strong>{submission.total_score}%</strong>
           </header>
           <p className="muted-copy">Submitted {new Date(submission.submitted_at * 1000).toLocaleString()}</p>
+          <section className="submission-proctoring">
+            <header><h3>Proctoring review</h3><strong>{proctorEvents.warning_count} warnings</strong></header>
+            {proctorEvents.events.length === 0 ? (
+              <p className="muted-copy">No proctoring policy events were recorded.</p>
+            ) : (
+              <div className="proctoring-event-list">
+                {proctorEvents.events.map((event) => (
+                  <article key={event.id}>
+                    <div>
+                      <strong>{event.event_type.replaceAll("_", " ")}</strong>
+                      <span>{event.review_status}</span>
+                    </div>
+                    <time>{new Date(event.created_at * 1000).toLocaleString()}</time>
+                    {event.duration_ms > 0 && <p>{Math.round(event.duration_ms / 1000)} seconds</p>}
+                  </article>
+                ))}
+              </div>
+            )}
+            <p className="muted-copy">Camera and detection events are reviewable technical signals, not proof of misconduct. Raw camera frames are not stored.</p>
+          </section>
           {submission.questions.map((question, index) => (
             <article className="review-question" key={question.question_id}>
               <header><div><p className="eyebrow">Question {index + 1}</p><h3>{question.title}</h3></div><strong>{question.score} / {question.marks} marks</strong></header>

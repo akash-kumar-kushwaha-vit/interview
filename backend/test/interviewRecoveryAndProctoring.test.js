@@ -185,6 +185,63 @@ test("candidate recovery, report history isolation, ownership, and closed-book w
   assert.equal(secondWarning.data.warning_count, 2);
   assert.equal(secondWarning.data.recorded, true);
 
+  const savedProctorEvents = await api(`/api/interview/sessions/${sessionId}/proctoring-events`, { token: tokenA });
+  assert.equal(savedProctorEvents.status, 200);
+  assert.equal(savedProctorEvents.data.warning_count, 2);
+  assert.equal(savedProctorEvents.data.events.filter((event) => event.event_type === "TAB_SWITCH").length, 2);
+  for (const language of ["python", "javascript", "java", "cpp", "go", "rust"]) {
+    const languageSave = await api(`/api/interview/sessions/${sessionId}/draft`, {
+      method: "PUT",
+      token: tokenA,
+      body: { code_language: language },
+    });
+    assert.equal(languageSave.status, 200);
+  }
+  const restoredLanguage = await api(`/api/interview/sessions/${sessionId}`, { token: tokenA });
+  assert.equal(restoredLanguage.data.code_language, "rust");
+
+  // The evaluator accepts every language exposed by the technical editor.
+  for (const language of ["python", "javascript", "java", "cpp", "go", "rust"]) {
+    const evaluation = await api("/api/technical/submit-code-answer", {
+      method: "POST",
+      body: { question: "Return the input.", code: "solution", language },
+    });
+    assert.equal(evaluation.status, 503);
+    assert.match(evaluation.data.detail, /temporarily unavailable/i);
+  }
+  const unsupportedLanguage = await api("/api/technical/submit-code-answer", {
+    method: "POST",
+    body: { question: "Return the input.", code: "solution", language: "ruby" },
+  });
+  assert.equal(unsupportedLanguage.status, 422);
+
+  const screenshotEvent = await api(`/api/interview/sessions/${sessionId}/proctoring-events`, {
+    method: "POST",
+    token: tokenA,
+    body: {
+      event_id: "screenshot-attempt-1",
+      episode_id: "screenshot-episode-1",
+      event_type: "SCREENSHOT_ATTEMPT",
+      contributes_warning: true,
+      event_status: "reviewable",
+    },
+  });
+  assert.equal(screenshotEvent.status, 200);
+  assert.equal(screenshotEvent.data.warning_count, 3);
+  const screenshotRetry = await api(`/api/interview/sessions/${sessionId}/proctoring-events`, {
+    method: "POST",
+    token: tokenA,
+    body: {
+      event_id: "screenshot-attempt-1",
+      episode_id: "screenshot-episode-1",
+      event_type: "SCREENSHOT_ATTEMPT",
+      contributes_warning: true,
+      event_status: "reviewable",
+    },
+  });
+  assert.equal(screenshotRetry.data.warning_count, 3);
+  assert.equal(screenshotRetry.data.duplicate, true);
+
   // Without an AI provider, completion must fail safely and keep the session recoverable.
   const completionAttempt = await api(`/api/interview/sessions/${sessionId}/complete`, {
     method: "POST",
@@ -261,7 +318,7 @@ test("candidate recovery, report history isolation, ownership, and closed-book w
   assert.equal(reportsList.status, 200);
   assert.equal(reportsList.data.length, 1);
   assert.equal(reportsList.data[0].id, sessionId);
-  assert.equal(reportsList.data[0].tab_warning_count, 2);
+  assert.equal(reportsList.data[0].tab_warning_count, 3);
   assert.equal(reportsList.data[0].history, undefined);
   assert.equal(reportsList.data[0].answer_draft, undefined);
   assert.equal(reportsList.data[0].code_draft, undefined);

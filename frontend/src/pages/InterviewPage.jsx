@@ -7,6 +7,11 @@ import ChatMessage from "../components/ChatMessage";
 import CodeEditor from "../components/CodeEditor";
 import QuestionTracker from "../components/QuestionTracker";
 import ThemeToggle from "../components/ThemeToggle";
+import { useProctoringEvents } from "../hooks/useProctoringEvents";
+import { useFaceDetection } from "../hooks/useFaceDetection";
+import { useClipboardRestriction } from "../hooks/useClipboardRestriction";
+import { ProctoringStatus, ProctoringWarningDialog, ClipboardNotice } from "../components/ProctoringStatus";
+import { createEpisodeId } from "../utils/proctoringConfig";
 import "../styles/InterviewPage.css";
 
 const FALLBACK_Q1 = "Given an array of integers, return indices of the two numbers such that they add up to a specific target.";
@@ -141,6 +146,39 @@ export default function InterviewPage() {
     accessToken: user?.access_token || "",
     initialWarningCount,
   });
+
+  const [proctorWarningMessage, setProctorWarningMessage] = useState("");
+  const proctoringEvents = useProctoringEvents({
+    active: isClosedBookRoundActive,
+    sessionId,
+    backendUrl,
+    accessToken: user?.access_token || "",
+    initialWarningCount,
+  });
+  const faceDetection = useFaceDetection({
+    active: isClosedBookRoundActive,
+    persistEvent: proctoringEvents.persistEvent,
+    onWarning: (message) => setProctorWarningMessage(message),
+  });
+  const clipboardRestriction = useClipboardRestriction({
+    active: isClosedBookRoundActive,
+    onRestrictedAction: ({ actionType, metadata }) => {
+      const screenshotAttempt = actionType === "screenshot_attempt";
+      proctoringEvents.persistEvent({
+        eventId: createEpisodeId("clipboard"),
+        episodeId: createEpisodeId("clipboard_episode"),
+        eventType: screenshotAttempt ? "SCREENSHOT_ATTEMPT" : "CLIPBOARD_ATTEMPT",
+        durationMs: 0,
+        metadata: { action_type: actionType, ...metadata },
+        contributesWarning: screenshotAttempt,
+        eventStatus: "reviewable",
+      });
+      if (screenshotAttempt) {
+        setProctorWarningMessage("A screenshot key was detected. Browser-based monitoring cannot detect every screenshot method.");
+      }
+    },
+  });
+  const combinedWarningCount = Math.max(warningCount, proctoringEvents.warningCount);
 
   const speakText = useCallback(async (text) => {
     if (!text) return;
@@ -1151,7 +1189,7 @@ export default function InterviewPage() {
               aria-label={`Closed-book round ${isClosedBookRoundActive ? "active" : "inactive"}, warnings ${warningCount}`}
             >
               {isClosedBookRoundActive ? "Closed-book active" : "Closed-book ended"}
-              {warningCount > 0 ? ` · Warnings: ${warningCount}` : ""}
+              {combinedWarningCount > 0 ? ` · Warnings: ${combinedWarningCount}` : ""}
             </span>
           )}
           <div className={`timer-display ${timeLeft < 300 ? "urgent" : ""}`}>
@@ -1188,7 +1226,7 @@ export default function InterviewPage() {
             <strong>Closed-book round notice</strong>
             <p>
               The closed-book interview tab was inactive for over 10 seconds. Please keep this tab active during the round.
-              {" "}Current warning count: <strong>{warningCount}</strong>.
+              {" "}Current warning count: <strong>{combinedWarningCount}</strong>.
             </p>
             {failedWarning && (
               <p className="notice-suberror">{failedWarning.message}</p>
@@ -1217,7 +1255,25 @@ export default function InterviewPage() {
         </div>
       )}
 
-      <div className="panels-container">
+      {isClosedBookRoundActive && (
+        <>
+          <ProctoringStatus
+            videoRef={faceDetection.videoRef}
+            status={faceDetection.status}
+            message={faceDetection.message}
+            remainingMs={faceDetection.remainingMs}
+            warningCount={combinedWarningCount}
+          />
+          <ProctoringWarningDialog
+            warning={proctorWarningMessage}
+            warningCount={combinedWarningCount}
+            onAcknowledge={() => setProctorWarningMessage("")}
+          />
+          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
+        </>
+      )}
+
+      <div className="panels-container" data-closed-book-restricted={isClosedBookRoundActive ? "true" : "false"}>
         {isQuizMode && (
           <QuestionTracker
             questions={questions}

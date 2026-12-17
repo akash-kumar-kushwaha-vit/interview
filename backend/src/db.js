@@ -126,6 +126,26 @@ export function initializeDatabase() {
       created_at INTEGER NOT NULL,
       UNIQUE (session_id, event_id)
     );
+    CREATE TABLE IF NOT EXISTS proctoring_events (
+      id TEXT PRIMARY KEY,
+      session_id TEXT,
+      assignment_id TEXT,
+      candidate_email TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      episode_id TEXT NOT NULL,
+      event_status TEXT NOT NULL DEFAULT 'confirmed',
+      review_status TEXT NOT NULL DEFAULT 'pending',
+      contributes_warning INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      UNIQUE (session_id, event_type, episode_id),
+      UNIQUE (assignment_id, event_type, episode_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_proctoring_events_session
+      ON proctoring_events (session_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_proctoring_events_assignment
+      ON proctoring_events (assignment_id, created_at DESC);
   `);
 
   ensureColumn(db, "assessments", "instructions", "TEXT NOT NULL DEFAULT ''");

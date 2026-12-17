@@ -2,9 +2,9 @@ import Groq from "groq-sdk";
 
 export const groqModel = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-export function getGroqClient() {
+export function getGroqClient({ timeoutMs = 30_000 } = {}) {
   if (!process.env.GROQ_API_KEY) return null;
-  return new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: 30_000 });
+  return new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: timeoutMs });
 }
 
 export function parseJson(raw) {
@@ -20,7 +20,7 @@ export function parseJson(raw) {
 }
 
 export async function queryGroq(messages, options = {}) {
-  const client = getGroqClient();
+  const client = getGroqClient({ timeoutMs: options.timeoutMs ?? 30_000 });
   if (!client) throw new Error("GROQ_API_KEY is not configured.");
   const completion = await client.chat.completions.create({
     model: groqModel,
