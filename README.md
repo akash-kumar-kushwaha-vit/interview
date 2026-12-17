@@ -228,8 +228,15 @@ The frontend production bundle can be checked with `cd interview/frontend && npm
 
 ## Coding assessments
 
-Company drafts can be opened from the Company dashboard to configure test details,
-Python questions, sample and hidden test cases, and recruiter-only reference solutions.
+Company drafts can configure ordered HR, technical, and coding rounds, round durations
+and evaluation weights, candidate instructions, interviewer settings, availability
+dates, and assessment policies. AI rounds support company-defined prompts and questions;
+candidate-facing configuration omits recruiter-only prompts. Candidates see the round
+sequence and instructions before starting, and required resume uploads are scoped to
+that assignment.
+
+Coding rounds support Python, C++17, and Java 17 questions, sample and hidden test
+cases, and recruiter-only reference solutions.
 Publishing validates each reference solution against every case. Assignments pin the
 published version so later draft edits cannot change an attempt. Candidate runs use
 visible sample cases or custom stdin; submission grades saved answers against hidden

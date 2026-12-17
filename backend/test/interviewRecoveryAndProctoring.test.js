@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -393,6 +394,187 @@ test("candidate and recruiter APIs enforce workspace roles", async () => {
     body: { title: "Unsupported Assessment", duration_minutes: 30, language: "ruby", questions: [] },
   });
   assert.equal(rejectUnsupportedLanguage.status, 422);
+
+  const combinations = [
+    ["hr"],
+    ["technical"],
+    ["coding"],
+    ["hr", "technical"],
+    ["technical", "coding"],
+    ["hr", "coding"],
+    ["hr", "technical", "coding"],
+  ];
+  for (const [index, enabledTypes] of combinations.entries()) {
+    const config = {
+      job_role: "Backend Developer",
+      experience_level: "Intern",
+      required_skills: ["Node.js"],
+      preferred_skills: [],
+      instructions: "Complete each enabled assessment round.",
+      rounds: ["hr", "technical", "coding"].map((type, order) => ({
+        type,
+        enabled: enabledTypes.includes(type),
+        order,
+        duration_minutes: 15,
+        weight: enabledTypes.includes(type) ? 100 / enabledTypes.length : 0,
+      })),
+      ai: {
+        interviewer_name: "IntelliView",
+        interviewer_role: "Recruiter",
+        language: "English",
+        communication_style: "Professional",
+        difficulty: "Adaptive",
+        question_count: 5,
+        max_followups: 2,
+        resume_personalization: false,
+        adaptive_questioning: true,
+        hr: { prompt: "Ask behavioral interview questions.", question_mode: "ai", questions: [] },
+        technical: { prompt: "Ask technical interview questions.", question_mode: "ai", questions: [], technologies: ["Node.js"] },
+      },
+      policy: { resume_required: false },
+    };
+    const roundDraft = await api(`/api/workspaces/assessments/${draft.data.id}/builder`, {
+      method: "PUT",
+      token: recruiterToken,
+      body: {
+        title: `Round combination ${index + 1}`,
+        description: "Multi-round assessment test.",
+        instructions: config.instructions,
+        duration_minutes: 60,
+        language: "python",
+        configuration: config,
+        questions: [],
+      },
+    });
+    assert.equal(roundDraft.status, 200);
+    assert.deepEqual(
+      roundDraft.data.assessment.configuration.rounds.filter((round) => round.enabled).map((round) => round.type).sort(),
+      [...enabledTypes].sort(),
+    );
+  }
+  const savedConfiguration = (await api(`/api/workspaces/assessments/${draft.data.id}/builder`, { token: recruiterToken })).data.assessment.configuration;
+  const hrOnlyConfiguration = {
+    ...savedConfiguration,
+    rounds: savedConfiguration.rounds.map((round) => ({
+      ...round,
+      enabled: round.type === "hr",
+      weight: round.type === "hr" ? 100 : 0,
+    })),
+  };
+  await api(`/api/workspaces/assessments/${draft.data.id}/builder`, {
+    method: "PUT",
+    token: recruiterToken,
+    body: {
+      title: "HR-only assessment",
+      description: "HR round without coding configuration.",
+      instructions: "Answer the interview questions.",
+      duration_minutes: 15,
+      configuration: hrOnlyConfiguration,
+      questions: [],
+    },
+  });
+  const hrOnlyPublish = await api(`/api/workspaces/assessments/${draft.data.id}/publish`, {
+    method: "POST",
+    token: recruiterToken,
+  });
+  assert.equal(hrOnlyPublish.status, 422);
+  assert.match(JSON.stringify(hrOnlyPublish.data), /AI provider/i);
+  assert.doesNotMatch(JSON.stringify(hrOnlyPublish.data), /coding question/i);
+
+  const previousDataDir = process.env.INTELLIVIEW_DATA_DIR;
+  process.env.INTELLIVIEW_DATA_DIR = tempDataDir;
+  let assignmentId;
+  try {
+    const { connectDatabase } = await import("../src/db.js");
+    const fixtureDb = connectDatabase();
+    try {
+      const versionId = crypto.randomUUID();
+      assignmentId = crypto.randomUUID();
+      const now = Math.floor(Date.now() / 1000);
+      const snapshot = {
+        title: "Round progression",
+        description: "Test assignment progression.",
+        instructions: "Complete each round in order.",
+        duration_minutes: 30,
+        language: "python",
+        configuration: {
+          job_role: "Backend Developer",
+          instructions: "Complete each round in order.",
+          rounds: [
+            { type: "hr", enabled: true, order: 0, duration_minutes: 15, weight: 50 },
+            { type: "coding", enabled: true, order: 1, duration_minutes: 15, weight: 50 },
+          ],
+          ai: { hr: { prompt: "Keep it behavioral.", question_mode: "ai", questions: [] } },
+          policy: { resume_required: false, tab_monitoring: false },
+        },
+        questions: [{
+          id: "fixture-coding-question",
+          position: 0,
+          title: "Echo",
+          statement: "Echo the input.",
+          input_format: "",
+          output_format: "",
+          constraints: "",
+          starter_code: "",
+          marks: 100,
+          test_cases: [],
+        }],
+      };
+      fixtureDb.prepare(`
+        INSERT INTO assessment_versions (id, assessment_id, version_number, snapshot_json, created_at)
+        VALUES (?, ?, 1, ?, ?)
+      `).run(versionId, draft.data.id, JSON.stringify(snapshot), now);
+      fixtureDb.prepare(`
+        UPDATE assessments SET status = 'published', current_version_id = ? WHERE id = ?
+      `).run(versionId, draft.data.id);
+      fixtureDb.prepare(`
+        INSERT INTO assignments (id, assessment_id, candidate_email, status, version_id, created_at, updated_at)
+        VALUES (?, ?, 'role-candidate@example.test', 'assigned', ?, ?, ?)
+      `).run(assignmentId, draft.data.id, versionId, now, now);
+    } finally {
+      fixtureDb.close();
+    }
+  } finally {
+    if (previousDataDir === undefined) delete process.env.INTELLIVIEW_DATA_DIR;
+    else process.env.INTELLIVIEW_DATA_DIR = previousDataDir;
+  }
+
+  assert.equal((await api(`/api/workspaces/assignments/${assignmentId}/start`, {
+    method: "POST",
+    token: candidateToken,
+  })).status, 200);
+  const hrSession = await api("/api/interview/sessions", {
+    method: "POST",
+    token: candidateToken,
+    body: { interview_type: "hr", assignment_id: assignmentId },
+  });
+  assert.equal(hrSession.status, 201);
+  const prematureCodeSave = await api(`/api/workspaces/assignments/${assignmentId}/coding/answers/fixture-coding-question`, {
+    method: "PUT",
+    token: candidateToken,
+    body: { code: "print(input())" },
+  });
+  assert.equal(prematureCodeSave.status, 409);
+  const completeHrRound = () => api(`/api/workspaces/assignments/${assignmentId}/rounds/complete`, {
+    method: "POST",
+    token: candidateToken,
+    body: { session_id: hrSession.data.id },
+  });
+  const nextRound = await completeHrRound();
+  assert.equal(nextRound.status, 200);
+  assert.equal(nextRound.data.next_round.type, "coding");
+  const duplicateRoundComplete = await completeHrRound();
+  assert.equal(duplicateRoundComplete.status, 200);
+  assert.equal(duplicateRoundComplete.data.next_round.type, "coding");
+  const codingWorkspace = await api(`/api/workspaces/assignments/${assignmentId}/coding`, { token: candidateToken });
+  assert.equal(codingWorkspace.status, 200);
+  assert.equal(codingWorkspace.data.questions[0].id, "fixture-coding-question");
+  const savedCodingAnswer = await api(`/api/workspaces/assignments/${assignmentId}/coding/answers/fixture-coding-question`, {
+    method: "PUT",
+    token: candidateToken,
+    body: { code: "print(input())" },
+  });
+  assert.equal(savedCodingAnswer.status, 200);
 
   const blockedAssignments = await api("/api/workspaces/assignments", { token: recruiterToken });
   assert.equal(blockedAssignments.status, 403);

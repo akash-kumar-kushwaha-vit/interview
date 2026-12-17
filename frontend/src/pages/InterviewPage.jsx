@@ -439,9 +439,11 @@ export default function InterviewPage() {
             history: [],
             interview_type: typeValue,
             job_role: displayRole,
+            session_id: activeId,
             current_question_id: currentQuestionId,
             technical_phase: techRound ? "intro" : "coding",
             technical_intro_stage: 0,
+            remaining_seconds: timeLeftRef.current,
           }),
         },
       );
@@ -702,6 +704,24 @@ export default function InterviewPage() {
         return;
       }
     }
+    if (urlAssignmentId && sessionId && user?.access_token) {
+      try {
+        const response = await axios.post(
+          `${backendUrl}/api/workspaces/assignments/${urlAssignmentId}/rounds/complete`,
+          { session_id: sessionId },
+          { headers: authHeaders() },
+        );
+        if (response.data.next_round) {
+          navigate(`/candidate/assignments/${encodeURIComponent(urlAssignmentId)}`, { replace: true });
+          return;
+        }
+      } catch (error) {
+        setSaveErrorMsg(error.response?.data?.detail || "Could not save this assessment round. Your interview remains recoverable.");
+        setSaveStatus("failed");
+        setIsCompleting(false);
+        return;
+      }
+    }
     setConfirmEnd(false);
     const target = sessionId
       ? `/report?session=${encodeURIComponent(sessionId)}${urlAssignmentId ? `&assignment=${encodeURIComponent(urlAssignmentId)}` : ""}`
@@ -729,6 +749,7 @@ export default function InterviewPage() {
         },
         body: JSON.stringify({
           user_input: text,
+          session_id: sessionId,
           history,
           interview_type: interviewType,
           job_role: jobRole,
@@ -739,6 +760,7 @@ export default function InterviewPage() {
           submitted_code: submittedCode,
           current_score: currentScore,
           follow_ups: followUps,
+          remaining_seconds: timeLeftRef.current,
         }),
       });
 
@@ -804,7 +826,7 @@ export default function InterviewPage() {
           setTechnicalPhase(meta.next_phase);
         }
 
-        if (meta.transition_to_coding) {
+        if (meta.transition_to_coding && new URLSearchParams(location.search).get("coding") !== "0") {
           nextTechPhase = "coding";
           nextPhase = "quiz";
           setTechnicalPhase("coding");
@@ -1160,7 +1182,7 @@ export default function InterviewPage() {
     );
   }
 
-  const isQuizMode = isTechnical;
+  const isQuizMode = isTechnical && searchParams.get("coding") !== "0";
 
   return (
     <div className={`interview-layout ${isQuizMode ? "quiz-mode" : ""}`}>
@@ -1358,7 +1380,7 @@ export default function InterviewPage() {
           </div>
         </div>
 
-        <div className="panel panel-editor">
+        {(!isTechnical || isQuizMode) && <div className="panel panel-editor">
           <CodeEditor
             backendUrl={backendUrl}
             lmStudioUrl={lmStudioUrl}
@@ -1383,7 +1405,7 @@ export default function InterviewPage() {
             codeLanguage={codeLanguage}
             onLanguageChange={handleLanguageChange}
           />
-        </div>
+        </div>}
       </div>
       {confirmEnd && (
         <div

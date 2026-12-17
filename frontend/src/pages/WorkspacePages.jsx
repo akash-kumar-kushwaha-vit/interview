@@ -447,18 +447,6 @@ export function CandidateDashboard() {
       }
       return;
     }
-    if (!assignment.coding_enabled) {
-      if (assignment.status === "assigned") {
-        try {
-          await axios.post(`${backendUrl}/api/workspaces/assignments/${assignment.id}/start`, {}, { headers });
-        } catch (requestError) {
-          setError(requestError.response?.data?.detail || "Unable to start this test.");
-          return;
-        }
-      }
-      navigate(`/practice?assignment=${encodeURIComponent(assignment.id)}`);
-      return;
-    }
     navigate(`/candidate/assignments/${encodeURIComponent(assignment.id)}`);
   };
 

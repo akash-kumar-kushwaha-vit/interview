@@ -51,9 +51,18 @@ export function initializeDatabase() {
       candidate_email TEXT NOT NULL REFERENCES users(email),
       status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned', 'in_progress', 'submitted')),
       submission_json TEXT, version_id TEXT, started_at INTEGER, expires_at INTEGER,
-      submitted_at INTEGER, score REAL, result_json TEXT,
+      submitted_at INTEGER, score REAL, result_json TEXT, interview_session_id TEXT,
+      active_round_index INTEGER NOT NULL DEFAULT 0,
+      completed_rounds_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       UNIQUE (assessment_id, candidate_email)
+    );
+    CREATE TABLE IF NOT EXISTS assignment_resumes (
+      assignment_id TEXT PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE,
+      candidate_email TEXT NOT NULL REFERENCES users(email),
+      filename TEXT NOT NULL,
+      extracted_text TEXT NOT NULL,
+      created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS company_invitations (
       token_hash TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id),
@@ -150,6 +159,7 @@ export function initializeDatabase() {
 
   ensureColumn(db, "assessments", "instructions", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "assessments", "language", "TEXT NOT NULL DEFAULT 'python'");
+  ensureColumn(db, "assessments", "configuration_json", "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, "assessments", "current_version_id", "TEXT");
   ensureColumn(db, "assignments", "version_id", "TEXT");
   ensureColumn(db, "assignments", "started_at", "INTEGER");
@@ -157,6 +167,9 @@ export function initializeDatabase() {
   ensureColumn(db, "assignments", "submitted_at", "INTEGER");
   ensureColumn(db, "assignments", "score", "REAL");
   ensureColumn(db, "assignments", "result_json", "TEXT");
+  ensureColumn(db, "assignments", "interview_session_id", "TEXT");
+  ensureColumn(db, "assignments", "active_round_index", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "assignments", "completed_rounds_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "interview_sessions", "code_drafts_json", "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, "interview_sessions", "closed_book_active", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "interview_sessions", "tab_warning_count", "INTEGER NOT NULL DEFAULT 0");

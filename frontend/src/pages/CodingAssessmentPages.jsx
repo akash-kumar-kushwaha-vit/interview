@@ -98,7 +98,8 @@ export function AssessmentBuilderPage() {
   const navigate = useNavigate();
   const [assessment, setAssessment] = useState(null);
   const [questions, setQuestions] = useState([]);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState("details");
+  const [configuration, setConfiguration] = useState(null);
   const [selectedQuestion, setSelectedQuestion] = useState(0);
   const [previewQuestion, setPreviewQuestion] = useState(0);
   const [showReference, setShowReference] = useState(false);
@@ -115,9 +116,49 @@ export function AssessmentBuilderPage() {
         const current = data.assessment;
         setAssessment({
           title: current.title,
+          description: current.description || "",
           instructions: current.instructions || current.description || "",
           duration_minutes: current.duration_minutes || 60,
           language: current.language || "python",
+        });
+        setConfiguration(current.configuration || {
+          job_role: "",
+          job_description: "",
+          experience_level: "Custom",
+          required_skills: [],
+          preferred_skills: [],
+          start_at: "",
+          expires_at: "",
+          rounds: [
+            { type: "hr", enabled: false, order: 0, duration_minutes: 15, weight: 20 },
+            { type: "technical", enabled: false, order: 1, duration_minutes: 25, weight: 35 },
+            { type: "coding", enabled: true, order: 2, duration_minutes: 45, weight: 45 },
+          ],
+          ai: {
+            interviewer_name: "AI Interviewer",
+            interviewer_role: "Professional interviewer",
+            language: "English",
+            communication_style: "Professional",
+            difficulty: "Adaptive",
+            question_count: 5,
+            max_followups: 2,
+            adaptive_questioning: true,
+            resume_personalization: true,
+            hr: { prompt: "", questions: [], question_mode: "ai" },
+            technical: { prompt: "", questions: [], question_mode: "ai", technologies: [] },
+          },
+          policy: {
+            resume_required: false,
+            camera_required: false,
+            microphone_required: false,
+            fullscreen_preferred: false,
+            tab_monitoring: true,
+            face_missing_detection: true,
+            multiple_face_detection: true,
+            clipboard_restrictions: true,
+            screenshot_monitoring: true,
+            warning_threshold: 5,
+          },
         });
         setQuestions(data.questions.map((question) => ({
           ...question,
@@ -153,6 +194,47 @@ export function AssessmentBuilderPage() {
     )));
   };
 
+  const updateConfiguration = (key, value) => {
+    setConfiguration((current) => ({ ...current, [key]: value }));
+  };
+  const updateAiConfiguration = (key, value) => {
+    setConfiguration((current) => ({ ...current, ai: { ...current.ai, [key]: value } }));
+  };
+  const updateRound = (type, changes) => {
+    setConfiguration((current) => {
+      const hadEnabledAiRound = current.rounds.some((round) => round.enabled && ["hr", "technical"].includes(round.type));
+      const rounds = current.rounds.map((round) => round.type === type ? { ...round, ...changes } : round);
+      if (changes.enabled !== undefined) {
+        const enabled = rounds.filter((round) => round.enabled);
+        const equalWeight = enabled.length ? Math.floor(100 / enabled.length) : 0;
+        let remainder = 100 - equalWeight * enabled.length;
+        return {
+          ...current,
+          policy: !hadEnabledAiRound && enabled.some((round) => ["hr", "technical"].includes(round.type))
+            ? { ...current.policy, resume_required: true }
+            : current.policy,
+          rounds: rounds.map((round) => {
+            if (!round.enabled) return { ...round, weight: 0 };
+            const weight = equalWeight + (remainder > 0 ? 1 : 0);
+            remainder -= remainder > 0 ? 1 : 0;
+            return { ...round, weight };
+          }),
+        };
+      }
+      return { ...current, rounds };
+    });
+  };
+  const moveRound = (type, direction) => {
+    setConfiguration((current) => {
+      const rounds = [...current.rounds];
+      const index = rounds.findIndex((round) => round.type === type);
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= rounds.length) return current;
+      [rounds[index], rounds[target]] = [rounds[target], rounds[index]];
+      return { ...current, rounds: rounds.map((round, order) => ({ ...round, order })) };
+    });
+  };
+
   const saveDraft = async () => {
     if (!assessment || saving) return false;
     setSaving(true);
@@ -163,6 +245,7 @@ export function AssessmentBuilderPage() {
         {
           ...assessment,
           duration_minutes: Number(assessment.duration_minutes),
+          configuration,
           questions: questions.map((question, position) => ({
             ...question,
             position,
@@ -180,8 +263,24 @@ export function AssessmentBuilderPage() {
     }
   };
 
+  const stepList = [
+    { key: "details", label: "Assessment & rounds" },
+    ...(configuration?.rounds?.some((round) => round.enabled && ["hr", "technical"].includes(round.type))
+      ? [{ key: "ai", label: "AI interviews" }]
+      : []),
+    ...(configuration?.rounds?.some((round) => round.type === "coding" && round.enabled)
+      ? [{ key: "coding", label: "Coding questions" }]
+      : []),
+    { key: "preview", label: "Preview & publish" },
+  ];
+
   const goToStep = async (nextStep) => {
     if (await saveDraft()) setStep(nextStep);
+  };
+  const moveStep = (direction) => {
+    const index = stepList.findIndex((item) => item.key === step);
+    const next = stepList[index + direction];
+    if (next) goToStep(next.key);
   };
 
   const publish = async () => {
@@ -236,23 +335,23 @@ export function AssessmentBuilderPage() {
         <Link className="btn-ghost" to="/company">Exit builder</Link>
       </div>
       <nav className="builder-steps" aria-label="Assessment setup steps">
-        {["Test details", "Questions & test cases", "Preview & publish"].map((label, index) => (
+        {stepList.map((item, index) => (
           <button
-            key={label}
-            className={step === index ? "builder-step active" : "builder-step"}
+            key={item.key}
+            className={step === item.key ? "builder-step active" : "builder-step"}
             type="button"
-            aria-current={step === index ? "step" : undefined}
-            onClick={() => goToStep(index)}
+            aria-current={step === item.key ? "step" : undefined}
+            onClick={() => goToStep(item.key)}
           >
-            <span>{index + 1}</span>{label}
+            <span>{index + 1}</span>{item.label}
           </button>
         ))}
       </nav>
 
-      {step === 0 && (
+      {step === "details" && (
         <section className="builder-panel" aria-labelledby="test-details-title">
           <h2 id="test-details-title">Test details</h2>
-          <p className="muted-copy">Choose one language for every question in this assessment. Candidates and reference solutions use the selected language.</p>
+          <p className="muted-copy">Configure the assessment context and choose the interview and coding rounds your company needs.</p>
           <div className="builder-form">
             <label className="builder-field">
               <span>Assessment title</span>
@@ -275,18 +374,43 @@ export function AssessmentBuilderPage() {
             </label>
             <div className="builder-grid-two">
               <label className="builder-field">
-                <span>Duration (minutes)</span>
-                <input
-                  className="text-input"
-                  type="number"
-                  min="1"
-                  max="600"
-                  value={assessment.duration_minutes}
-                  onChange={(event) => setAssessment({ ...assessment, duration_minutes: event.target.value })}
-                />
+                <span>Job role</span>
+                <input className="text-input" maxLength={120} value={configuration.job_role || ""} onChange={(event) => updateConfiguration("job_role", event.target.value)} placeholder="e.g. Backend Developer" />
               </label>
               <label className="builder-field">
-                <span>Language</span>
+                <span>Experience level</span>
+                <select className="text-input" value={configuration.experience_level || "Custom"} onChange={(event) => updateConfiguration("experience_level", event.target.value)}>
+                  {["Intern", "Fresher", "Junior", "Mid-level", "Senior", "Custom"].map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="builder-field">
+              <span>Job description</span>
+              <textarea className="text-input code-textarea" rows={4} maxLength={10000} value={configuration.job_description || ""} onChange={(event) => updateConfiguration("job_description", event.target.value)} />
+            </label>
+            <div className="builder-grid-two">
+              <label className="builder-field">
+                <span>Required skills (comma separated)</span>
+                <input className="text-input" value={(configuration.required_skills || []).join(", ")} onChange={(event) => updateConfiguration("required_skills", event.target.value.split(",").map((item) => item.trim()).filter(Boolean))} placeholder="JavaScript, Node.js, SQL" />
+              </label>
+              <label className="builder-field">
+                <span>Preferred skills (comma separated)</span>
+                <input className="text-input" value={(configuration.preferred_skills || []).join(", ")} onChange={(event) => updateConfiguration("preferred_skills", event.target.value.split(",").map((item) => item.trim()).filter(Boolean))} />
+              </label>
+            </div>
+            <div className="builder-grid-two">
+              <label className="builder-field">
+                <span>Assessment start date/time (optional)</span>
+                <input className="text-input" type="datetime-local" value={configuration.start_at || ""} onChange={(event) => updateConfiguration("start_at", event.target.value)} />
+              </label>
+              <label className="builder-field">
+                <span>Assessment expiry date/time (optional)</span>
+                <input className="text-input" type="datetime-local" value={configuration.expires_at || ""} onChange={(event) => updateConfiguration("expires_at", event.target.value)} />
+              </label>
+            </div>
+            <div className="builder-grid-two">
+              <label className="builder-field">
+                <span>Coding language</span>
                 <select
                   className="text-input"
                   value={assessment.language}
@@ -297,12 +421,90 @@ export function AssessmentBuilderPage() {
                   <option value="java">Java 17</option>
                 </select>
               </label>
+              <label className="builder-field">
+                <span>Total duration</span>
+                <input className="text-input" value={`${configuration.rounds.filter((round) => round.enabled).reduce((sum, round) => sum + Number(round.duration_minutes || 0), 0)} minutes`} readOnly />
+              </label>
+            </div>
+            <div className="builder-panel-heading"><h3>Choose assessment rounds</h3><span className="muted-copy">Evaluation weights for active rounds must total 100%.</span></div>
+            <div className="assessment-round-options">
+              {configuration.rounds.slice().sort((a, b) => a.order - b.order).map((round) => {
+                const names = { hr: "HR / Behavioral Interview", technical: "Technical Interview", coding: "Coding Assessment" };
+                const index = configuration.rounds.findIndex((item) => item.type === round.type);
+                return (
+                  <article className={`assessment-round-option ${round.enabled ? "selected" : ""}`} key={round.type}>
+                    <label className="assessment-round-toggle">
+                      <input type="checkbox" checked={round.enabled} onChange={(event) => updateRound(round.type, { enabled: event.target.checked })} />
+                      <span><strong>{names[round.type]}</strong><small>{round.type === "coding" ? "Code editor, test cases, and deterministic grading." : "AI-led, role-aware interview questions and follow-ups."}</small></span>
+                    </label>
+                    <div className="assessment-round-controls">
+                      <label>Duration <input type="number" min="1" max="600" value={round.duration_minutes} onChange={(event) => updateRound(round.type, { duration_minutes: Number(event.target.value) })} /> min</label>
+                      <label>Weight <input type="number" min="0" max="100" value={round.weight} disabled={!round.enabled} onChange={(event) => updateRound(round.type, { weight: Number(event.target.value) })} /> %</label>
+                      <div className="question-reorder">
+                        <button type="button" aria-label={`Move ${names[round.type]} earlier`} disabled={index === 0} onClick={() => moveRound(round.type, -1)}>↑</button>
+                        <button type="button" aria-label={`Move ${names[round.type]} later`} disabled={index === configuration.rounds.length - 1} onClick={() => moveRound(round.type, 1)}>↓</button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <div className="builder-panel-heading"><h3>Assessment requirements</h3></div>
+            <div className="assessment-policy-options">
+              {[
+                ["resume_required", "Require resume upload"],
+                ["camera_required", "Require camera"],
+                ["microphone_required", "Require microphone"],
+                ["fullscreen_preferred", "Recommend fullscreen"],
+                ["tab_monitoring", "Monitor tab switching"],
+                ["face_missing_detection", "Enable face presence detection"],
+                ["multiple_face_detection", "Enable multiple-face detection"],
+                ["clipboard_restrictions", "Restrict clipboard during closed-book rounds"],
+                ["screenshot_monitoring", "Record supported screenshot-key attempts"],
+              ].map(([key, label]) => (
+                <label key={key}><input type="checkbox" checked={Boolean(configuration.policy[key])} onChange={(event) => setConfiguration((current) => ({ ...current, policy: { ...current.policy, [key]: event.target.checked } }))} />{label}</label>
+              ))}
             </div>
           </div>
         </section>
       )}
 
-      {step === 1 && (
+      {step === "ai" && (
+        <section className="builder-panel" aria-labelledby="ai-configuration-title">
+          <h2 id="ai-configuration-title">AI interview configuration</h2>
+          <p className="muted-copy">Prompts are recruiter-only and are not returned in candidate assessment endpoints. The platform retains safety and assessment rules.</p>
+          <div className="builder-form">
+            <div className="builder-grid-two">
+              <label className="builder-field"><span>Interviewer name</span><input className="text-input" maxLength={80} value={configuration.ai.interviewer_name || ""} onChange={(event) => updateAiConfiguration("interviewer_name", event.target.value)} /></label>
+              <label className="builder-field"><span>Interviewer role</span><input className="text-input" maxLength={120} value={configuration.ai.interviewer_role || ""} onChange={(event) => updateAiConfiguration("interviewer_role", event.target.value)} /></label>
+              <label className="builder-field"><span>Interview language</span><input className="text-input" maxLength={60} value={configuration.ai.language || "English"} onChange={(event) => updateAiConfiguration("language", event.target.value)} /></label>
+              <label className="builder-field"><span>Communication style</span><select className="text-input" value={configuration.ai.communication_style || "Professional"} onChange={(event) => updateAiConfiguration("communication_style", event.target.value)}>{["Friendly", "Professional", "Formal", "Challenging", "Supportive", "Custom"].map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label className="builder-field"><span>Question difficulty</span><select className="text-input" value={configuration.ai.difficulty || "Adaptive"} onChange={(event) => updateAiConfiguration("difficulty", event.target.value)}>{["Easy", "Medium", "Hard", "Adaptive"].map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label className="builder-field"><span>Main questions</span><input className="text-input" type="number" min="1" max="30" value={configuration.ai.question_count || 5} onChange={(event) => updateAiConfiguration("question_count", Number(event.target.value))} /></label>
+              <label className="builder-field"><span>Maximum follow-ups</span><input className="text-input" type="number" min="0" max="10" value={configuration.ai.max_followups || 0} onChange={(event) => updateAiConfiguration("max_followups", Number(event.target.value))} /></label>
+              <label className="assessment-round-toggle"><input type="checkbox" checked={Boolean(configuration.ai.resume_personalization)} onChange={(event) => updateAiConfiguration("resume_personalization", event.target.checked)} /> Personalize using the assessment resume</label>
+              <label className="assessment-round-toggle"><input type="checkbox" checked={Boolean(configuration.ai.adaptive_questioning)} onChange={(event) => updateAiConfiguration("adaptive_questioning", event.target.checked)} /> Adapt difficulty to candidate responses</label>
+            </div>
+            {["hr", "technical"].filter((type) => configuration.rounds.some((round) => round.type === type && round.enabled)).map((type) => {
+              const roundConfig = configuration.ai[type];
+              const updateRoundAi = (field, value) => updateAiConfiguration(type, { ...roundConfig, [field]: value });
+              const label = type === "hr" ? "HR / Behavioral" : "Technical";
+              return (
+                <section className="interview-prompt-config" key={type}>
+                  <h3>{label} interviewer instructions</h3>
+                  {type === "technical" && <label className="builder-field"><span>Required technologies and topics</span><input className="text-input" value={(roundConfig.technologies || []).join(", ")} onChange={(event) => updateRoundAi("technologies", event.target.value.split(",").map((item) => item.trim()).filter(Boolean))} placeholder="Node.js, REST APIs, SQL" /></label>}
+                  <label className="builder-field"><span>Question source</span><select className="text-input" value={roundConfig.question_mode || "ai"} onChange={(event) => updateRoundAi("question_mode", event.target.value)}><option value="ai">AI-generated</option><option value="company">Company-defined</option><option value="mixed">Mixed</option></select></label>
+                  {roundConfig.question_mode !== "ai" && <label className="builder-field"><span>Company questions (one per line)</span><textarea className="text-input code-textarea" rows={5} value={(roundConfig.questions || []).join("\n")} onChange={(event) => updateRoundAi("questions", event.target.value.split("\n").map((item) => item.trim()).filter(Boolean))} placeholder="Enter one mandatory interview question per line." /></label>}
+                  <label className="builder-field"><span>Custom {type} prompt <small>{(roundConfig.prompt || "").length}/12000</small></span><textarea className="text-input code-textarea" rows={9} maxLength={12000} value={roundConfig.prompt || ""} onChange={(event) => updateRoundAi("prompt", event.target.value)} placeholder={type === "hr" ? "Ask one behavioral question at a time. Focus on teamwork, ownership, communication, and STAR-based examples. Do not provide hints or answers." : "Ask role-specific conceptual and practical questions one at a time. Progress from fundamentals to relevant scenarios without starting a coding challenge."} /></label>
+                  <button type="button" className="text-button" onClick={() => updateRoundAi("prompt", "")}>Reset to platform defaults</button>
+                </section>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {step === "coding" && (
         <section className="builder-panel" aria-labelledby="question-editor-title">
           <div className="builder-panel-heading">
             <div>
@@ -445,17 +647,29 @@ export function AssessmentBuilderPage() {
         </section>
       )}
 
-      {step === 2 && (
+      {step === "preview" && (
         <section className="builder-panel" aria-labelledby="preview-title">
           <div className="builder-panel-heading">
             <div>
               <h2 id="preview-title">Preview &amp; publish</h2>
-              <p className="muted-copy">Review the candidate view. Publishing runs each reference solution against every sample and hidden case.</p>
+              <p className="muted-copy">Review the candidate view and the enabled round sequence before publishing.</p>
             </div>
           </div>
-          {questions.length === 0 ? (
-            <div className="coding-empty"><h3>Add at least one question</h3><p>Questions are required before the assessment can be published.</p></div>
-          ) : (
+          <article className="assessment-candidate-preview">
+            <p className="eyebrow">{configuration.experience_level} · {configuration.job_role || "Role not specified"}</p>
+            <h3>{assessment.title}</h3>
+            <p>{configuration.job_description || assessment.description}</p>
+            <p><strong>Total duration:</strong> {configuration.rounds.filter((round) => round.enabled).reduce((sum, round) => sum + Number(round.duration_minutes || 0), 0)} minutes</p>
+            <p><strong>Required skills:</strong> {(configuration.required_skills || []).join(", ") || "Not specified"}</p>
+            <ol>
+              {configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order).map((round) => (
+                <li key={round.type}>{round.type === "hr" ? "HR / Behavioral Interview" : round.type === "technical" ? "Technical Interview" : "Coding Assessment"} — {round.duration_minutes} min · {round.weight}%</li>
+              ))}
+            </ol>
+            <p><strong>Resume required:</strong> {configuration.policy.resume_required ? "Yes" : "No"} · <strong>Camera required:</strong> {configuration.policy.camera_required ? "Yes" : "No"}</p>
+            <p className="preview-whitespace">{assessment.instructions}</p>
+          </article>
+          {configuration.rounds.some((round) => round.type === "coding" && round.enabled) && questions.length > 0 ? (
             <div className="candidate-preview">
               <div className="preview-question-picker">
                 {questions.map((question, index) => (
@@ -486,14 +700,18 @@ export function AssessmentBuilderPage() {
                 {showReference && <pre className="reference-solution">{questions[previewQuestion]?.reference_solution}</pre>}
               </article>
             </div>
-          )}
+          ) : configuration.rounds.some((round) => round.type === "coding" && round.enabled) ? (
+            <div className="coding-empty"><h3>Coding questions are required</h3><p>Add coding questions because the coding round is enabled.</p></div>
+          ) : null}
           <div className="publish-checklist">
             <h3>Publishing requirements</h3>
             <ul>
-              <li>{questions.length > 0 ? "✓" : "○"} At least one coding question</li>
-              <li>{questions.every((question) => question.test_cases?.some((item) => item.visibility === "sample")) ? "✓" : "○"} One or more sample cases for every question</li>
-              <li>{questions.every((question) => question.test_cases?.some((item) => item.visibility === "hidden")) ? "✓" : "○"} One or more hidden cases for every question</li>
-              <li>Reference solutions pass every case when you publish</li>
+              <li>{configuration.rounds.some((round) => round.enabled) ? "✓" : "○"} At least one round enabled</li>
+              <li>{configuration.rounds.filter((round) => round.enabled).reduce((sum, round) => sum + Number(round.weight || 0), 0) === 100 ? "✓" : "○"} Enabled round weights total 100%</li>
+              {!configuration.rounds.some((round) => round.type === "coding" && round.enabled) || questions.length > 0
+                ? <li>✓ Coding question configuration is valid or not required</li>
+                : <li>○ At least one coding question</li>}
+              <li>Reference solutions run against sample and hidden cases when coding is enabled</li>
             </ul>
           </div>
         </section>
@@ -501,14 +719,14 @@ export function AssessmentBuilderPage() {
 
       {message && <p className="coding-error" role="alert">{message}</p>}
       <div className="builder-footer">
-        <button type="button" className="btn-ghost" disabled={step === 0 || saving} onClick={() => goToStep(step - 1)}>Back</button>
+        <button type="button" className="btn-ghost" disabled={stepList.findIndex((item) => item.key === step) <= 0 || saving} onClick={() => moveStep(-1)}>Back</button>
         <p className="save-status" role="status">{saving ? "Saving draft…" : ""}</p>
-        {step < 2 ? (
-          <button type="button" className="btn-primary" disabled={saving} onClick={() => goToStep(step + 1)}>
+        {stepList.findIndex((item) => item.key === step) < stepList.length - 1 ? (
+          <button type="button" className="btn-primary" disabled={saving} onClick={() => moveStep(1)}>
             {saving ? "Saving…" : "Save & continue"}
           </button>
         ) : (
-          <button type="button" className="btn-primary publish-button" disabled={publishing || saving || questions.length === 0} onClick={publish}>
+          <button type="button" className="btn-primary publish-button" disabled={publishing || saving} onClick={publish}>
             {publishing ? "Validating and publishing…" : "Validate & publish"}
           </button>
         )}
@@ -555,6 +773,12 @@ export function CandidateCodingWorkspace() {
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [clock, setClock] = useState(Date.now());
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeMessage, setResumeMessage] = useState("");
+  const [readiness, setReadiness] = useState(null);
+  const [readinessBusy, setReadinessBusy] = useState(false);
   const { logout, theme, user } = useInterview();
   const navigate = useNavigate();
   const [proctorWarningMessage, setProctorWarningMessage] = useState("");
@@ -593,19 +817,32 @@ export function CandidateCodingWorkspace() {
     setLoading(true);
     setError("");
     try {
-      await axios.post(`${backendUrl}/api/workspaces/assignments/${assignmentId}/coding/start`, {}, { headers });
-      const response = await axios.get(`${backendUrl}/api/workspaces/assignments/${assignmentId}/coding`, { headers });
-      setAttempt({
-        ...response.data,
-        clientDeadline: Date.now() + response.data.remaining_seconds * 1000,
-      });
-      setAnswers(Object.fromEntries(response.data.questions.map((question) => [question.id, question.answer])));
+      const overviewResponse = await axios.get(`${backendUrl}/api/workspaces/assignments/${assignmentId}/overview`, { headers });
+      const overview = overviewResponse.data;
+      if (overview.status === "in_progress" && overview.interview_session_id) {
+        const type = overview.active_round?.type || "hr";
+        navigate(`/interview?session=${encodeURIComponent(overview.interview_session_id)}&assignment=${encodeURIComponent(assignmentId)}&coding=0&round=${type}`, { replace: true });
+        return;
+      }
+      if (overview.status === "in_progress" && overview.active_round?.type === "coding") {
+        const response = await axios.get(`${backendUrl}/api/workspaces/assignments/${assignmentId}/coding`, { headers });
+        setAttempt({
+          ...overview,
+          ...response.data,
+          configuration: overview.configuration,
+          rounds: overview.rounds,
+          clientDeadline: Date.now() + response.data.remaining_seconds * 1000,
+        });
+        setAnswers(Object.fromEntries(response.data.questions.map((question) => [question.id, question.answer])));
+      } else {
+        setAttempt(overview);
+      }
     } catch (requestError) {
       setError(errorText(requestError));
     } finally {
       setLoading(false);
     }
-  }, [assignmentId, backendUrl, headers]);
+  }, [assignmentId, backendUrl, headers, navigate]);
 
   useEffect(() => { loadAttempt(); }, [loadAttempt]);
   useEffect(() => {
@@ -643,6 +880,110 @@ export function CandidateCodingWorkspace() {
   const remainingSeconds = attempt?.clientDeadline
     ? Math.max(0, Math.ceil((attempt.clientDeadline - clock) / 1000))
     : attempt?.remaining_seconds || 0;
+
+  const uploadAssessmentResume = async (file) => {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setResumeMessage("Resume file must be 10 MB or smaller.");
+      return;
+    }
+    if (!/\.(pdf|docx|txt)$/i.test(file.name)) {
+      setResumeMessage("Upload a PDF, DOCX, or TXT resume.");
+      return;
+    }
+    setResumeBusy(true);
+    setResumeMessage("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await axios.post(
+        `${backendUrl}/api/workspaces/assignments/${assignmentId}/resume`,
+        form,
+        { headers: { Authorization: headers.Authorization } },
+      );
+      setAttempt((current) => ({ ...current, resume_uploaded: true }));
+      setResumeMessage(`Processed ${response.data.filename}.`);
+    } catch (requestError) {
+      setResumeMessage(errorText(requestError));
+    } finally {
+      setResumeBusy(false);
+    }
+  };
+
+  const checkReadiness = async () => {
+    setReadinessBusy(true);
+    setReadiness(null);
+    const checks = [];
+    try {
+      const health = await axios.get(`${backendUrl}/`, { timeout: 8000 });
+      checks.push({ label: "Interview service", ok: health.data?.status === "online" });
+    } catch {
+      checks.push({ label: "Interview service", ok: false });
+    }
+    checks.push({ label: "Internet connection", ok: navigator.onLine });
+
+    const policy = attempt.configuration.policy;
+    if (policy.camera_required) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        stream.getTracks().forEach((track) => track.stop());
+        checks.push({ label: "Camera permission", ok: true });
+      } catch {
+        checks.push({ label: "Camera permission", ok: false, detail: "Allow camera access before starting." });
+      }
+    }
+    if (policy.microphone_required) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        stream.getTracks().forEach((track) => track.stop());
+        checks.push({ label: "Microphone permission", ok: true });
+      } catch {
+        checks.push({ label: "Microphone permission", ok: false, detail: "Allow microphone access before starting." });
+      }
+    }
+    checks.push({ label: "Browser support", ok: Boolean(navigator.mediaDevices && window.fetch) });
+    setReadiness(checks);
+    setReadinessBusy(false);
+  };
+
+  const startAssessment = async () => {
+    if (!attempt || starting || !acknowledged) return;
+    if (attempt.configuration.policy.resume_required && !attempt.resume_uploaded) {
+      setError("Upload and process the required resume before starting.");
+      return;
+    }
+    if (attempt.configuration.policy.camera_required && !readiness?.find((item) => item.label === "Camera permission")?.ok) {
+      setError("Complete the camera readiness check before starting.");
+      return;
+    }
+    if (attempt.configuration.policy.microphone_required && !readiness?.find((item) => item.label === "Microphone permission")?.ok) {
+      setError("Complete the microphone readiness check before starting.");
+      return;
+    }
+    setStarting(true);
+    setError("");
+    try {
+      await axios.post(`${backendUrl}/api/workspaces/assignments/${assignmentId}/start`, {}, { headers });
+      const firstRound = attempt.active_round || attempt.rounds[attempt.active_round_index || 0];
+      if (firstRound?.type === "coding") {
+        await loadAttempt();
+      } else if (firstRound && ["hr", "technical"].includes(firstRound.type)) {
+        const response = await axios.post(`${backendUrl}/api/interview/sessions`, {
+          interview_type: firstRound.type,
+          job_role: attempt.configuration.job_role || "Software Engineer",
+          assignment_id: assignmentId,
+        }, { headers });
+        const codingEnabled = attempt.rounds.some((round) => round.type === "coding");
+        navigate(`/interview?session=${encodeURIComponent(response.data.id)}&assignment=${encodeURIComponent(assignmentId)}&coding=${codingEnabled ? "1" : "0"}&round=${firstRound.type}`, { replace: true });
+      } else {
+        throw new Error("The assessment has no supported starting round.");
+      }
+    } catch (requestError) {
+      setError(errorText(requestError));
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const runCode = async () => {
     if (running) return;
@@ -689,6 +1030,10 @@ export function CandidateCodingWorkspace() {
         { answers },
         { headers },
       );
+      if (response.data.status === "in_progress" && response.data.next_round) {
+        navigate(`/candidate/assignments/${encodeURIComponent(assignmentId)}`, { replace: true });
+        return;
+      }
       setAttempt((current) => ({
         ...current,
         status: "submitted",
@@ -714,6 +1059,60 @@ export function CandidateCodingWorkspace() {
       <main className="coding-page coding-content">
         <p className="coding-error" role="alert">{error || "Unable to open this assignment."}</p>
         <button type="button" className="btn-ghost" onClick={() => navigate("/candidate")}>Back to candidate workspace</button>
+      </main>
+    );
+  }
+
+  if (attempt.status === "assigned" || (
+    attempt.status === "in_progress"
+    && !attempt.interview_session_id
+    && ["hr", "technical"].includes(attempt.active_round?.type)
+  )) {
+    const policy = attempt.configuration.policy;
+    return (
+      <main className="coding-page assessment-preparation-page">
+        <header className="candidate-coding-header">
+          <div><Link to="/candidate" className="brand-link"><span className="workspace-brand-mark" aria-hidden="true">IV</span><span>IntelliView Pro</span></Link><p className="eyebrow">{attempt.company}</p></div>
+          <ThemeToggle />
+        </header>
+        <section className="assessment-preparation-card">
+          <p className="eyebrow">Assessment instructions</p>
+          <h1>{attempt.title}</h1>
+          <p className="muted-copy">{attempt.configuration.job_role || "Role assessment"} · {attempt.duration_minutes} minutes</p>
+          <p>{attempt.description}</p>
+          <h2>Round sequence</h2>
+          <ol className="assessment-preparation-rounds">
+            {attempt.rounds.map((round, index) => (
+              <li key={round.type}><span>{index + 1}</span><div><strong>{round.type === "hr" ? "HR / Behavioral Interview" : round.type === "technical" ? "Technical Interview" : "Coding Assessment"}</strong><small>{round.duration_minutes} minutes · {round.weight}% evaluation weight</small></div></li>
+            ))}
+          </ol>
+          {attempt.status === "in_progress" && <p className="assessment-current-round">Current round: <strong>{attempt.active_round?.type === "hr" ? "HR / Behavioral Interview" : "Technical Interview"}</strong>. Your overall assessment timer continues.</p>}
+          <section className="assessment-preparation-rules">
+            <h2>Before you begin</h2>
+            <p className="preview-whitespace">{attempt.instructions}</p>
+            <ul>
+              <li>{policy.resume_required ? "A resume is required before starting." : "Resume upload is optional."}</li>
+              <li>{policy.camera_required ? "Camera permission is required." : "Camera is "}{!policy.camera_required && "not required for this assessment."}</li>
+              <li>Tab switching {policy.tab_monitoring ? "is monitored in active rounds." : "is not monitored."}</li>
+              <li>Raw camera frames are not stored. Browser monitoring cannot guarantee prevention or detection of all screenshots.</li>
+              {attempt.coding_enabled && <li>Coding language: {attempt.language}</li>}
+            </ul>
+          </section>
+          {policy.resume_required && (
+            <div className="assessment-resume-upload">
+              <label className="builder-field"><span>Required resume (PDF, DOCX, or TXT, max 10 MB)</span><input type="file" accept=".pdf,.docx,.txt" disabled={resumeBusy} onChange={(event) => uploadAssessmentResume(event.target.files?.[0])} /></label>
+              <p role="status">{attempt.resume_uploaded ? "Resume processed for this assessment." : resumeBusy ? "Processing resume…" : resumeMessage}</p>
+            </div>
+          )}
+          <button type="button" className="btn-ghost" onClick={checkReadiness} disabled={readinessBusy}>{readinessBusy ? "Checking system…" : "Check system readiness"}</button>
+          {readiness && <ul className="readiness-check-list">{readiness.map((item) => <li key={item.label} className={item.ok ? "ready" : "not-ready"}>{item.ok ? "✓" : "!"} {item.label}{item.detail ? ` — ${item.detail}` : ""}</li>)}</ul>}
+          <label className="assessment-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> I have read and understood the assessment instructions and agree to follow the assessment rules.</label>
+          {error && <p className="coding-error" role="alert">{error}</p>}
+          <button type="button" className="btn-primary assessment-start-button" onClick={startAssessment} disabled={!acknowledged || starting || (policy.resume_required && !attempt.resume_uploaded)}>
+            {starting ? "Starting assessment…" : attempt.status === "in_progress" ? "Continue to interview round" : "Start assessment"}
+          </button>
+          <p className="muted-copy">{attempt.status === "in_progress" ? "Your assessment timer continues from its original backend deadline." : "Your timer begins only after you select Start assessment."}</p>
+        </section>
       </main>
     );
   }
@@ -1007,9 +1406,24 @@ export function CompanySubmissionDetailPage() {
         <div className="submission-review">
           <header className="review-summary">
             <div><p className="eyebrow">{submission.candidate_name} · {submission.candidate_email}</p><h2>{submission.assessment_title}</h2></div>
-            <strong>{submission.total_score}%</strong>
+            <strong>{submission.weighted_score ?? submission.total_score ?? "Pending"}{submission.weighted_score != null || submission.total_score != null ? "%" : ""}</strong>
           </header>
           <p className="muted-copy">Submitted {new Date(submission.submitted_at * 1000).toLocaleString()}</p>
+          {submission.assessment_report?.summary && (
+            <section className="assessment-report-summary">
+              <h3>Final assessment report</h3>
+              <p>{submission.assessment_report.summary}</p>
+              {submission.assessment_report.strengths?.length > 0 && <p><strong>Strengths:</strong> {submission.assessment_report.strengths.join(", ")}</p>}
+              {submission.assessment_report.weaknesses?.length > 0 && <p><strong>Improvement areas:</strong> {submission.assessment_report.weaknesses.join(", ")}</p>}
+              {submission.weighted_score == null && <p className="muted-copy">Weighted score is pending because one or more enabled rounds have no scoreable evaluation.</p>}
+            </section>
+          )}
+          {submission.completed_rounds?.length > 0 && (
+            <section className="assessment-round-results">
+              <h3>Round progress</h3>
+              <ul>{submission.completed_rounds.map((round) => <li key={`${round.type}-${round.session_id}`}>{round.type.toUpperCase()} · {round.score == null ? "Evaluation pending" : `${Math.round(round.score)} / 100`}</li>)}</ul>
+            </section>
+          )}
           <section className="submission-proctoring">
             <header><h3>Proctoring review</h3><strong>{proctorEvents.warning_count} warnings</strong></header>
             {proctorEvents.events.length === 0 ? (

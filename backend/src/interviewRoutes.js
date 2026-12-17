@@ -248,61 +248,100 @@ export function registerInterviewRoutes(app, deps) {
     if (interviewType !== "hr" && interviewType !== "technical") {
       throw httpError(422, "Interview type must be 'hr' or 'technical'.");
     }
-    const jobRole = String(req.body?.job_role || "Software Engineer").trim();
+    let jobRole = String(req.body?.job_role || "Software Engineer").trim();
     if (!jobRole || jobRole.length > 120) {
       throw httpError(422, "Target job role must be between 1 and 120 characters.");
     }
-    const isClosedBook = req.body?.is_closed_book ? 1 : 0;
+    let isClosedBook = req.body?.is_closed_book ? 1 : 0;
     const codeLanguage = validateLanguage(req.body?.code_language || "python", httpError);
     const assignmentId = req.body?.assignment_id ? String(req.body.assignment_id).trim() : null;
     const now = Math.floor(Date.now() / 1000);
     const id = crypto.randomUUID();
     const initialTechnicalPhase = interviewType === "technical" ? "intro" : "coding";
-    const durationSeconds = 1800;
+    let durationSeconds = 1800;
 
     const db = connectDatabase();
     try {
       if (assignmentId) {
-        const assignment = db.prepare("SELECT id, candidate_email FROM assignments WHERE id = ?").get(assignmentId);
+        const assignment = db.prepare(`
+          SELECT assignments.id, assignments.candidate_email, assignments.status,
+                 assignments.interview_session_id, assignments.active_round_index,
+                 assessment_versions.snapshot_json
+          FROM assignments LEFT JOIN assessment_versions ON assessment_versions.id = assignments.version_id
+          WHERE assignments.id = ?
+        `).get(assignmentId);
         if (!assignment) throw httpError(404, "Assignment not found.");
         if (assignment.candidate_email !== req.user.email) {
           throw httpError(403, "You can only start sessions for your own assignments.");
         }
+        if (assignment.status !== "in_progress") throw httpError(409, "Start the assigned assessment from its preparation page first.");
+        const snapshot = parseJsonSafe(assignment.snapshot_json, {});
+        const configuration = snapshot.configuration || {};
+        const enabledRounds = Array.isArray(configuration.rounds)
+          ? configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order)
+          : [];
+        const activeRound = enabledRounds[Number(assignment.active_round_index || 0)];
+        if (activeRound && activeRound.type !== interviewType) {
+          throw httpError(409, `The active assessment round is ${activeRound.type}; complete rounds in the configured order.`);
+        }
+        if (!activeRound || !["hr", "technical"].includes(activeRound.type)) {
+          throw httpError(409, "The active assessment round is not an AI interview.");
+        }
+        jobRole = String(configuration.job_role || snapshot.job_role || jobRole).slice(0, 120);
+        durationSeconds = Math.max(60, Number(activeRound.duration_minutes || 30) * 60);
+        isClosedBook = configuration.policy?.tab_monitoring ? 1 : isClosedBook;
+        if (assignment.interview_session_id) {
+          const existingSession = db.prepare("SELECT * FROM interview_sessions WHERE id = ? AND candidate_email = ?")
+            .get(assignment.interview_session_id, req.user.email);
+          if (existingSession?.status === "in_progress") {
+            return res.json(serializeFullSession(existingSession));
+          }
+          throw httpError(409, "The assigned interview session has already been completed.");
+        }
       }
 
-      db.prepare(`
-        INSERT INTO interview_sessions (
+      const createSession = db.transaction(() => {
+        db.prepare(`
+          INSERT INTO interview_sessions (
           id, candidate_email, interview_type, job_role, status, phase, technical_phase,
           technical_intro_stage, current_question_idx, questions_json, history_json,
           critiques_json, results_json, follow_ups_json, current_score, answer_draft,
           code_draft, code_drafts_json, code_language, submitted_code, is_closed_book,
           closed_book_active, tab_warning_count, assignment_id, duration_seconds,
           remaining_seconds, started_at, draft_updated_at, created_at, updated_at
-        ) VALUES (
+          ) VALUES (
           ?, ?, ?, ?, 'in_progress', 'intro', ?,
           0, 0, '[]', '[]',
           '[]', '[]', '[]', 0, '',
           '', '{}', ?, '', ?,
           ?, 0, ?, ?,
           ?, ?, ?, ?, ?
-        )
-      `).run(
-        id,
-        req.user.email,
-        interviewType,
-        jobRole,
-        initialTechnicalPhase,
-        codeLanguage,
-        isClosedBook,
-        isClosedBook,
-        assignmentId,
-        durationSeconds,
-        durationSeconds,
-        now,
-        now,
-        now,
-        now,
-      );
+          )
+        `).run(
+          id,
+          req.user.email,
+          interviewType,
+          jobRole,
+          initialTechnicalPhase,
+          codeLanguage,
+          isClosedBook,
+          isClosedBook,
+          assignmentId,
+          durationSeconds,
+          durationSeconds,
+          now,
+          now,
+          now,
+          now,
+        );
+        if (assignmentId) {
+          db.prepare(`
+            UPDATE assignments SET interview_session_id = ?, updated_at = ?
+            WHERE id = ? AND candidate_email = ? AND status = 'in_progress' AND interview_session_id IS NULL
+          `).run(id, now, assignmentId, req.user.email);
+        }
+      });
+      createSession();
       const created = db.prepare("SELECT * FROM interview_sessions WHERE id = ?").get(id);
       res.status(201).json(serializeFullSession(created));
     } finally {
@@ -539,10 +578,11 @@ export function registerInterviewRoutes(app, deps) {
             INSERT OR IGNORE INTO proctoring_events
             (id, session_id, assignment_id, candidate_email, event_type, episode_id,
              event_status, review_status, contributes_warning, duration_ms, metadata_json, created_at)
-            VALUES (?, ?, NULL, ?, 'TAB_SWITCH', ?, 'confirmed', 'pending', 1, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'TAB_SWITCH', ?, 'confirmed', 'pending', 1, ?, ?, ?)
           `).run(
             crypto.randomUUID(),
             row.id,
+            row.assignment_id || null,
             req.user.email,
             eventId,
             Math.floor(hiddenDurationMs),
@@ -618,10 +658,11 @@ export function registerInterviewRoutes(app, deps) {
           INSERT OR IGNORE INTO proctoring_events
           (id, session_id, assignment_id, candidate_email, event_type, episode_id,
            event_status, review_status, contributes_warning, duration_ms, metadata_json, created_at)
-          VALUES (?, ?, NULL, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
         `).run(
           eventId,
           row.id,
+          row.assignment_id || null,
           req.user.email,
           eventType,
           episodeId,
@@ -746,6 +787,53 @@ export function registerInterviewRoutes(app, deps) {
             updated_at = ?
         WHERE id = ? AND candidate_email = ?
       `).run(now, JSON.stringify(report), now, fresh.id, req.user.email);
+      if (fresh.assignment_id) {
+        const assignment = writeDb.prepare(`
+          SELECT assignments.version_id, assignments.active_round_index, assessment_versions.snapshot_json
+          FROM assignments LEFT JOIN assessment_versions ON assessment_versions.id = assignments.version_id
+          WHERE assignments.id = ? AND assignments.candidate_email = ?
+        `).get(fresh.assignment_id, req.user.email);
+        const configuredRounds = parseJsonSafe(assignment?.snapshot_json, {})?.configuration?.rounds;
+        const enabledRoundCount = Array.isArray(configuredRounds)
+          ? configuredRounds.filter((round) => round.enabled).length
+          : 1;
+        const enabledRounds = Array.isArray(configuredRounds)
+          ? configuredRounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order)
+          : [];
+        const completedRounds = parseJsonSafe(
+          writeDb.prepare("SELECT completed_rounds_json FROM assignments WHERE id = ?").get(fresh.assignment_id)?.completed_rounds_json,
+          [],
+        );
+        const currentRound = enabledRounds[Number(assignment?.active_round_index || 0) - 1];
+        const scoredRounds = completedRounds.map((item) => (
+          item.type === currentRound?.type && item.session_id === fresh.id
+            ? { ...item, score: Number(report.overall_score) }
+            : item
+        ));
+        const weightedScore = scoredRounds.length === enabledRoundCount
+          && scoredRounds.every((item) => Number.isFinite(Number(item.score)))
+          ? Number(scoredRounds.reduce((sum, item) => {
+            const round = enabledRounds.find((enabled) => enabled.type === item.type);
+            return sum + Number(item.score) * Number(round?.weight || 0) / 100;
+          }, 0).toFixed(2))
+          : null;
+        writeDb.prepare(`
+          UPDATE assignments
+          SET status = 'submitted', submitted_at = ?, score = ?, submission_json = ?,
+              updated_at = ?
+          WHERE id = ? AND candidate_email = ? AND interview_session_id = ?
+            AND active_round_index >= ?
+        `).run(
+          now,
+          weightedScore,
+          JSON.stringify(report),
+          now,
+          fresh.assignment_id,
+          req.user.email,
+          fresh.id,
+          enabledRoundCount,
+        );
+      }
 
       res.json({
         id: fresh.id,
