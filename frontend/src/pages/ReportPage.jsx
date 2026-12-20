@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { ArrowLeft, History, Printer, RotateCcw } from "lucide-react";
 import { useInterview } from "../store/interviewStore";
 import ReportCard from "../components/ReportCard";
 import ThemeToggle from "../components/ThemeToggle";
-import "../styles/ReportPage.css";
+import { AnimatedButton, AnimatedPage, SkeletonLoader, StatusBadge } from "../components/ui/AnimatedPrimitives";
 
 export default function ReportPage() {
   const navigate = useNavigate();
@@ -143,75 +144,76 @@ export default function ReportPage() {
   const displayType = reportData?.interview_type || interviewType;
 
   return (
-    <div className="report-page">
-      <div className="orb orb-r1" />
-      <div className="orb orb-r2" />
+    <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md print:hidden">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link to={user?.role === "candidate" ? "/candidate" : "/"} className="flex items-center gap-2 text-[var(--text-heading)] no-underline font-bold text-sm">
+            <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)]">IV</span>
+            <span>IntelliView Pro</span>
+          </Link>
 
-      <div className="report-layout">
-        <header className="report-header">
-          <div className="logo">
-            <span className="logo-icon">⚡</span> IntelliView Pro
-          </div>
-          <h2>{isViewOnly ? "Final Interview Report" : "Session Complete"}</h2>
-          <p className="report-type">
-            {displayType === "hr" ? "👤 HR Round" : "💻 Technical Round"}
-            {reportData?.job_role ? ` · ${reportData.job_role}` : ""}
-            {reportData?.is_closed_book ? ` · Closed-book warnings: ${reportData.tab_warning_count ?? 0}` : ""}
-          </p>
-          <div className="report-actions">
-            <ThemeToggle />
+          <div className="flex items-center gap-2">
+            <ThemeToggle compact />
             {user?.role === "candidate" && (
-              <Link className="btn-ghost" to="/candidate/reports">
-                Report History
+              <Link className="btn-ghost btn-sm" to="/candidate/reports">
+                <History size={14} /> Report History
               </Link>
             )}
-            <button type="button" className="btn-ghost" onClick={handleRestart}>
-              ← New Session
+            <button type="button" className="btn-ghost btn-sm" onClick={handleRestart}>
+              <ArrowLeft size={14} /> New Session
             </button>
           </div>
-        </header>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl px-4 sm:px-6 py-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--border)] pb-5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <StatusBadge status="completed" label={isViewOnly ? "Final Report" : "Session Complete"} />
+              <StatusBadge status="accent" label={displayType === "hr" ? "HR Round" : "Technical Round"} />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-heading)]">
+              {reportData?.job_role ? `${reportData.job_role} Evaluation` : "Interview Evaluation Report"}
+            </h1>
+            {reportData?.completed_at && (
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Completed {new Date(reportData.completed_at * 1000).toLocaleString()}
+              </p>
+            )}
+          </div>
+
+          {!loading && !error && reportData && (
+            <div className="flex items-center gap-2 print:hidden">
+              <AnimatedButton variant="ghost" onClick={() => window.print()} className="w-auto">
+                <Printer size={14} /> Print / PDF
+              </AnimatedButton>
+              <AnimatedButton onClick={handleRestart} className="w-auto">
+                <RotateCcw size={14} /> Practice Again
+              </AnimatedButton>
+            </div>
+          )}
+        </div>
 
         {loading && (
-          <div className="report-loading" role="status">
-            <div className="spinner-large" />
-            <p>Preparing your final evaluation report...</p>
+          <div className="space-y-4" role="status">
+            <p className="text-sm text-[var(--text-secondary)]">Preparing your final evaluation report…</p>
+            <SkeletonLoader rows={3} variant="cards" />
+            <SkeletonLoader rows={3} />
           </div>
         )}
 
         {error && (
-          <div className="report-error" role="alert">
-            <p>{error}</p>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={generateReport}
-              style={{ marginTop: "20px", maxWidth: "220px" }}
-            >
-              Retry
-            </button>
+          <div className="rounded-[var(--radius)] border border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] p-6 text-center space-y-4" role="alert">
+            <p className="text-sm text-[var(--red-text)]">{error}</p>
+            <AnimatedButton onClick={generateReport} className="w-auto">
+              Retry loading report
+            </AnimatedButton>
           </div>
         )}
 
-        {!loading && !error && reportData && (
-          <div className="report-content">
-            <ReportCard data={reportData} />
-
-            <div className="report-actions">
-              <button type="button" className="btn-primary" onClick={() => window.print()}>
-                🖨️ Print Report
-              </button>
-              {user?.role === "candidate" && (
-                <Link className="btn-ghost" to="/candidate/reports">
-                  View Report History
-                </Link>
-              )}
-              <button type="button" className="btn-ghost" onClick={handleRestart}>
-                🔄 Start Over
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+        {!loading && !error && reportData && <ReportCard data={reportData} />}
+      </main>
+    </AnimatedPage>
   );
 }

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 import axios from "axios";
+import { ArrowRight, Code2, Loader2, Play, Sparkles, X } from "lucide-react";
 import { useInterview } from "../store/interviewStore";
-import "../styles/CodeEditor.css";
+import { StatusBadge } from "./ui/AnimatedPrimitives";
 
 const CodeEditorSurface = lazy(() => import("./CodeEditorSurface"));
 
@@ -10,43 +11,30 @@ const LANGS = ["python", "javascript", "java", "cpp", "go", "rust"];
 const getStarterCode = (questionText, lang) => {
   if (!questionText || questionText === "Pending...") return "";
 
-  // Heuristics to find a good function name
   let funcName = "solve";
   const cleanText = questionText.toLowerCase();
-  
-  if (cleanText.includes("two sum") || cleanText.includes("two-sum")) {
-    funcName = "twoSum";
-  } else if (cleanText.includes("reverse a string") || cleanText.includes("reverse string")) {
-    funcName = "reverseString";
-  } else if (cleanText.includes("palindrome")) {
-    funcName = "isPalindrome";
-  } else if (cleanText.includes("fizzbuzz") || cleanText.includes("fizz buzz")) {
-    funcName = "fizzBuzz";
-  } else if (cleanText.includes("anagram")) {
-    funcName = "isAnagram";
-  } else if (cleanText.includes("fibonacci")) {
-    funcName = "fibonacci";
-  } else if (cleanText.includes("factorial")) {
-    funcName = "factorial";
-  } else if (cleanText.includes("merge sorting") || cleanText.includes("merge sort")) {
-    funcName = "mergeSort";
-  } else if (cleanText.includes("binary search")) {
-    funcName = "binarySearch";
-  } else {
-    // Try to extract a verb/noun from the first few words of the question title
+
+  if (cleanText.includes("two sum") || cleanText.includes("two-sum")) funcName = "twoSum";
+  else if (cleanText.includes("reverse a string") || cleanText.includes("reverse string")) funcName = "reverseString";
+  else if (cleanText.includes("palindrome")) funcName = "isPalindrome";
+  else if (cleanText.includes("fizzbuzz") || cleanText.includes("fizz buzz")) funcName = "fizzBuzz";
+  else if (cleanText.includes("anagram")) funcName = "isAnagram";
+  else if (cleanText.includes("fibonacci")) funcName = "fibonacci";
+  else if (cleanText.includes("factorial")) funcName = "factorial";
+  else if (cleanText.includes("merge sorting") || cleanText.includes("merge sort")) funcName = "mergeSort";
+  else if (cleanText.includes("binary search")) funcName = "binarySearch";
+  else {
     const titleMatch = questionText.match(/^(?:Challenge|Question|Problem)?\s*\d*[:.]?\s*([a-zA-Z0-9\s]+)/);
-    if (titleMatch && titleMatch[1]) {
+    if (titleMatch?.[1]) {
       const words = titleMatch[1].trim().split(/\s+/);
       if (words.length > 0 && words[0].length > 1) {
-        funcName = words[0].toLowerCase() + words.slice(1).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join("");
-        funcName = funcName.replace(/[^a-zA-Z0-9]/g, "");
+        funcName = (words[0].toLowerCase() + words.slice(1).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(""))
+          .replace(/[^a-zA-Z0-9]/g, "");
       }
     }
   }
 
-  if (!funcName || funcName.length > 25) {
-    funcName = "solve";
-  }
+  if (!funcName || funcName.length > 25) funcName = "solve";
 
   switch (lang) {
     case "python":
@@ -71,21 +59,20 @@ const renderParsedQuestion = (text, currentIdx) => {
 
   if (text.trim() === "Pending...") {
     return (
-      <div className="question-loading-state">
-        <span className="spinner-sm" />
-        <span style={{ marginLeft: "8px" }}>Generating coding challenge...</span>
+      <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--text-muted)]">
+        <Loader2 size={15} className="animate-spin text-[var(--primary)]" />
+        <span>Generating coding challenge…</span>
       </div>
     );
   }
 
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines.length === 0) return <div className="question-text">{text}</div>;
+  if (lines.length === 0) return <p className="text-sm text-[var(--text)]">{text}</p>;
 
   let title = `Challenge ${currentIdx + 1}`;
-  let descriptionLines = [];
-  let exampleLines = [];
-  let constraintLines = [];
-
+  const descriptionLines = [];
+  const exampleLines = [];
+  const constraintLines = [];
   let currentSection = "description";
 
   for (let i = 0; i < lines.length; i++) {
@@ -103,39 +90,38 @@ const renderParsedQuestion = (text, currentIdx) => {
     } else if (lowerLine.startsWith("constraint") || line.startsWith("### Constraint") || lowerLine.startsWith("rules:") || lowerLine.startsWith("note:")) {
       currentSection = "constraints";
       constraintLines.push(line);
+    } else if (currentSection === "description") {
+      descriptionLines.push(line);
+    } else if (currentSection === "examples") {
+      exampleLines.push(line);
     } else {
-      if (currentSection === "description") {
-        descriptionLines.push(line);
-      } else if (currentSection === "examples") {
-        exampleLines.push(line);
-      } else if (currentSection === "constraints") {
-        constraintLines.push(line);
-      }
+      constraintLines.push(line);
     }
   }
 
   return (
-    <div className="parsed-question">
-      <div className="question-label">Question {currentIdx + 1}</div>
-      <h3 className="parsed-question-title">{title}</h3>
-      
+    <div className="space-y-2.5 text-sm">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+        Challenge {currentIdx + 1}
+      </div>
+      <h3 className="text-base font-bold text-[var(--text-heading)]">{title}</h3>
       {descriptionLines.length > 0 && (
-        <div className="parsed-section description-sec">
-          <p>{descriptionLines.join(" ")}</p>
-        </div>
+        <p className="text-xs sm:text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+          {descriptionLines.join(" ")}
+        </p>
       )}
-      
       {exampleLines.length > 0 && (
-        <div className="parsed-section examples-sec">
-          <h4>Examples</h4>
-          <pre className="example-block">{exampleLines.join("\n")}</pre>
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Examples</h4>
+          <pre className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs overflow-x-auto whitespace-pre-wrap text-[var(--text)]">
+            {exampleLines.join("\n")}
+          </pre>
         </div>
       )}
-
       {constraintLines.length > 0 && (
-        <div className="parsed-section constraints-sec">
-          <h4>Constraints &amp; Rules</h4>
-          <ul>
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Constraints</h4>
+          <ul className="list-disc pl-5 text-xs text-[var(--text-secondary)] space-y-0.5">
             {constraintLines.map((c, idx) => (
               <li key={idx}>{c.replace(/^[-*\s•]+/, "")}</li>
             ))}
@@ -172,31 +158,30 @@ export default function CodeEditor({
 }) {
   const [localCode, setLocalCode] = useState("");
   const [localLanguage, setLocalLanguage] = useState("python");
+  const [editorTheme, setEditorTheme] = useState("dark");
   const [analyzing, setAnalyzing] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [feedbackVisible, setFeedbackVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [verdict, setVerdict] = useState(null); // {verdict, score, feedback, follow_up}
+  const [verdict, setVerdict] = useState(null);
   const [submissionError, setSubmissionError] = useState("");
   const { theme } = useInterview();
+
+  useEffect(() => {
+    setEditorTheme(theme);
+  }, [theme]);
 
   const code = codeDraft !== undefined ? codeDraft : localCode;
   const language = codeLanguage !== undefined ? codeLanguage : localLanguage;
 
   const setCode = (nextValue) => {
-    if (onCodeChange) {
-      onCodeChange(nextValue);
-    } else {
-      setLocalCode(nextValue);
-    }
+    if (onCodeChange) onCodeChange(nextValue);
+    else setLocalCode(nextValue);
   };
 
   const setLanguage = (nextLang) => {
-    if (onLanguageChange) {
-      onLanguageChange(nextLang);
-    } else {
-      setLocalLanguage(nextLang);
-    }
+    if (onLanguageChange) onLanguageChange(nextLang);
+    else setLocalLanguage(nextLang);
   };
 
   const displayQuestion = questionText || currentQuestion;
@@ -213,47 +198,35 @@ export default function CodeEditor({
     if (hasSavedCodeDraft) return;
     if (isQuizMode && displayQuestion && displayQuestion !== "Pending...") {
       const template = starterCode || getStarterCode(displayQuestion, language);
-      if (onCodeChange) {
-        onCodeChange(template, { isInitialTemplate: true });
-      } else {
-        setLocalCode(template);
-      }
+      if (onCodeChange) onCodeChange(template, { isInitialTemplate: true });
+      else setLocalCode(template);
     } else if (codeDraft === undefined) {
       setLocalCode("");
     }
   }, [displayQuestionIdx, language, displayQuestion, isQuizMode, starterCode, hasSavedCodeDraft, lastResult, codeDraft, onCodeChange]);
 
-  // Legacy: Analyze via LM Studio (Updated with /api/technical prefix)
   const handleAnalyze = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || analyzing) return;
     setAnalyzing(true);
     setFeedbackVisible(false);
     try {
-      const res = await axios.post(
-        `${backendUrl}/api/technical/analyze-code-and-ask`,
-        {
-          code,
-          language,
-          lm_studio_url: lmStudioUrl,
-        },
-      );
-      setFeedback(res.data.interviewer_question);
+      const res = await axios.post(`${backendUrl}/api/technical/analyze-code-and-ask`, {
+        code,
+        language,
+        lm_studio_url: lmStudioUrl,
+      });
+      setFeedback(res.data.interviewer_question || res.data.follow_up_question || res.data.analysis || "Analysis complete.");
       setFeedbackVisible(true);
-      if (res.data.technical_critique_hidden)
-        onCritique(res.data.technical_critique_hidden);
-      if (res.data.interviewer_question)
-        onQuestion(res.data.interviewer_question);
+      if (res.data.technical_critique_hidden) onCritique(res.data.technical_critique_hidden);
+      if (res.data.interviewer_question) onQuestion(res.data.interviewer_question);
     } catch (err) {
-      setFeedback(
-        `⚠️ ${err.response?.data?.detail || "Analysis failed. Check /api/technical route."}`,
-      );
+      setFeedback(err.response?.data?.detail || "Analysis failed. Check backend /api/technical route.");
       setFeedbackVisible(true);
     } finally {
       setAnalyzing(false);
     }
   };
 
-  // New: Submit code for grading (Updated with /api/technical prefix)
   const handleSubmitCode = async () => {
     if (!code.trim() || submitting) return;
     setSubmitting(true);
@@ -297,153 +270,141 @@ export default function CodeEditor({
   };
 
   const handleNextQuestion = () => {
-    if (codeDraft === undefined) {
-      setLocalCode("");
-    }
+    if (codeDraft === undefined) setLocalCode("");
     setVerdict(null);
     setFeedbackVisible(false);
     onNextQuestion();
   };
 
-  const verdictColor =
-    verdict?.verdict === "PASS"
-      ? "var(--green)"
-      : verdict?.verdict === "PARTIAL"
-        ? "var(--yellow)"
-        : verdict?.verdict === "REVIEWED"
-          ? "var(--accent-2)"
-          : "var(--red)";
-
   return (
-    <div
-      className={`panel panel-code ${!isTechnical ? "panel-code-hint" : ""}`}
-    >
-      <div className="panel-header">
-        <span className="panel-title">
+    <div className={`panel flex-1 min-h-0 flex flex-col ${!isTechnical ? "opacity-90" : ""}`}>
+      <div className="panel-header justify-between">
+        <span className="panel-title inline-flex items-center gap-2">
+          <Code2 size={15} className="text-[var(--accent-text)]" />
           {isQuizMode
-            ? `💻 Q${displayQuestionIdx + 1} of ${totalQuestions}`
+            ? `Challenge ${displayQuestionIdx + 1} of ${totalQuestions}`
             : isTechnical
-              ? "💻 Code Editor"
-              : "📝 Scratch Pad"}
+              ? "Code Editor"
+              : "Scratch Pad"}
         </span>
-        <select
-          className="select-input select-sm"
-          aria-label="Code language"
-          value={language}
-          onChange={(e) => setLanguage(e.target.value)}
-        >
-          {LANGS.map((l) => (
-            <option key={l} value={l}>
-              {l.charAt(0).toUpperCase() + l.slice(1)}
-            </option>
-          ))}
-        </select>
 
-        {/* Quiz mode: Submit Answer */}
-        {isQuizMode && !verdict && (
-          <button
-            className={`btn-accent btn-sm ${submitting ? "loading" : ""}`}
-            onClick={handleSubmitCode}
-            disabled={submitting || !code.trim()}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            className="select-input select-sm"
+            aria-label="Code language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
           >
-            {submitting ? <span className="spinner-sm" /> : "▶ Submit Answer"}
-          </button>
-        )}
+            {LANGS.map((l) => (
+              <option key={l} value={l}>{l.charAt(0).toUpperCase() + l.slice(1)}</option>
+            ))}
+          </select>
 
-        {/* Quiz mode: Next Question (Only when follow-up evaluation is done) */}
-        {isQuizMode && verdict && technicalPhase === "done" && displayQuestionIdx < totalQuestions - 1 && (
-          <button className="btn-accent btn-sm" onClick={handleNextQuestion}>
-            Next Question →
-          </button>
-        )}
-
-        {/* Quiz mode: Next Question status feedback */}
-        {isQuizMode && verdict && technicalPhase !== "done" && (
-          <span className="badge badge-warning" style={{ fontSize: "11.5px", background: "rgba(245, 158, 11, 0.2)", border: "1px solid rgb(245, 158, 11)" }}>💬 Follow-up Q&A active</span>
-        )}
-
-        {/* Quiz mode: Next Question status feedback */}
-        {isQuizMode && verdict && technicalPhase === "done" && displayQuestionIdx === totalQuestions - 1 && (
-          <span className="badge badge-success" style={{ fontSize: "11.5px", background: "rgba(16, 185, 129, 0.2)", border: "1px solid rgb(16, 185, 129)" }}>✓ All challenges completed</span>
-        )}
-
-        {/* Non-quiz technical: Analyze via LM Studio */}
-        {isTechnical && !isQuizMode && (
-          <button
-            className={`btn-accent btn-sm ${analyzing ? "loading" : ""}`}
-            onClick={handleAnalyze}
-            disabled={analyzing || !code.trim()}
+          <select
+            className="select-input select-sm"
+            aria-label="Editor theme"
+            value={editorTheme}
+            onChange={(e) => setEditorTheme(e.target.value)}
           >
-            {analyzing ? <span className="spinner-sm" /> : "⚡ Analyze"}
-          </button>
-        )}
+            <option value="dark">One Dark</option>
+            <option value="light">Light</option>
+          </select>
+
+          {isQuizMode && !verdict && (
+            <button
+              type="button"
+              className="btn-primary btn-sm w-auto"
+              onClick={handleSubmitCode}
+              disabled={submitting || !code.trim()}
+            >
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+              {submitting ? "Evaluating…" : "Submit Answer"}
+            </button>
+          )}
+
+          {isQuizMode && verdict && technicalPhase === "done" && displayQuestionIdx < totalQuestions - 1 && (
+            <button type="button" className="btn-primary btn-sm w-auto" onClick={handleNextQuestion}>
+              Next Challenge <ArrowRight size={13} />
+            </button>
+          )}
+
+          {isQuizMode && verdict && technicalPhase !== "done" && (
+            <StatusBadge status="warning" label="Follow-up Q&A active" />
+          )}
+
+          {isQuizMode && verdict && technicalPhase === "done" && displayQuestionIdx === totalQuestions - 1 && (
+            <StatusBadge status="completed" label="All challenges done" />
+          )}
+
+          {isTechnical && !isQuizMode && (
+            <button
+              type="button"
+              className="btn-primary btn-sm w-auto"
+              onClick={handleAnalyze}
+              disabled={analyzing || !code.trim()}
+            >
+              {analyzing ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+              Analyze
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Current question card (quiz mode) */}
       {isQuizMode && displayQuestion && (
-        <div className="question-card">
+        <div className="max-h-48 overflow-y-auto border-b border-[var(--border)] bg-[var(--surface-subtle)] p-4">
           {renderParsedQuestion(displayQuestion, displayQuestionIdx)}
         </div>
       )}
 
-      {/* Code editor with Line Numbers */}
-      <div className="editor-wrapper">
-        <Suspense fallback={<div role="status">Loading code editor…</div>}>
+      <div className="flex-1 min-h-[240px] overflow-hidden">
+        <Suspense fallback={<div className="p-4 text-xs text-[var(--text-muted)]" role="status">Loading code editor…</div>}>
           <CodeEditorSurface
             value={code}
             onChange={setCode}
             language={language}
-            theme={theme}
+            theme={editorTheme}
             ariaLabel={isQuizMode ? "Coding answer editor" : "Code scratch pad"}
           />
         </Suspense>
       </div>
-      {submissionError && <p className="form-error" role="alert">{submissionError}</p>}
 
-      {/* Verdict card (quiz mode) */}
+      {submissionError && (
+        <p className="border-t border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] px-4 py-2 text-xs text-[var(--red-text)]" role="alert">
+          {submissionError}
+        </p>
+      )}
+
       {verdict && (
-        <div className="verdict-card" style={{ borderColor: verdictColor }}>
-          <div className="verdict-header">
-            <span
-              className="verdict-badge"
-              style={{ background: verdictColor }}
-            >
-              {verdict.verdict === "PASS"
-                ? "✅"
-                : verdict.verdict === "PARTIAL"
-                  ? "🟡"
-                  : verdict.verdict === "REVIEWED"
-                    ? "ℹ️"
-                    : "❌"}{" "}
-              {verdict.verdict}
-            </span>
-            <span className="verdict-score">{verdict.score}/100</span>
+        <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-2">
+          <div className="flex items-center justify-between">
+            <StatusBadge status={verdict.verdict} label={verdict.verdict} />
+            <span className="font-mono text-sm font-bold text-[var(--text-heading)]">{verdict.score}/100</span>
           </div>
-          <p className="verdict-feedback">{verdict.feedback}</p>
+          <p className="text-xs leading-relaxed text-[var(--text)]">{verdict.feedback}</p>
           {verdict.follow_up && (
-            <p className="verdict-followup">💬 {verdict.follow_up}</p>
+            <p className="text-xs text-[var(--accent-text)] font-medium">Follow-up: {verdict.follow_up}</p>
           )}
         </div>
       )}
 
-      {/* Legacy feedback (non-quiz) */}
       {feedbackVisible && !isQuizMode && (
-        <div className="code-feedback">
-          <div className="feedback-label">🔍 AI Follow-up Question</div>
-          <p className="feedback-text">{feedback}</p>
+        <div className="relative border-t border-[var(--border)] bg-[var(--accent-soft)] px-4 py-3 pr-9 text-xs text-[var(--text-heading)]">
+          <div className="font-semibold text-[var(--accent-text)] mb-1">AI Follow-up</div>
+          <p className="leading-relaxed">{feedback}</p>
           <button
-            className="feedback-close"
+            type="button"
+            className="absolute right-2.5 top-2.5 p-1 text-[var(--text-muted)] hover:text-[var(--text-heading)]"
             onClick={() => setFeedbackVisible(false)}
+            aria-label="Close feedback"
           >
-            ✕
+            <X size={13} />
           </button>
         </div>
       )}
 
       {!isTechnical && (
-        <div className="scratch-note">
-          Switch to <strong>Technical Round</strong> on the landing page to
-          enable AI code analysis.
+        <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2 text-[11px] text-[var(--text-muted)]">
+          Notes typed in the scratch pad are preserved for your active session.
         </div>
       )}
     </div>

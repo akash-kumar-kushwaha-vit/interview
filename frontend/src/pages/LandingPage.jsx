@@ -1,10 +1,29 @@
 import { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { AnimatePresence, motion as Motion } from "motion/react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  Code2,
+  FileText,
+  History,
+  LayoutDashboard,
+  Mic,
+  Play,
+  ShieldCheck,
+  UploadCloud,
+  UserCheck,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
 import { useInterview } from "../store/interviewStore";
 import ResumePreview from "../components/ResumePreview";
 import ThemeToggle from "../components/ThemeToggle";
-import "../styles/LandingPage.css";
+import { AnimatedButton, AnimatedCard, AnimatedPage, StatusBadge } from "../components/ui/AnimatedPrimitives";
+import { MOTION_EASE, MOTION_SPRING } from "../utils/motion";
 
 const PRESET_ROLES = [
   "Frontend Developer",
@@ -13,6 +32,13 @@ const PRESET_ROLES = [
   "DevOps Engineer",
   "Data Scientist",
   "HR Manager",
+];
+
+const WIZARD_STEPS = [
+  { id: 0, title: "Role & Round" },
+  { id: 1, title: "Resume Context" },
+  { id: 2, title: "Mode & Checks" },
+  { id: 3, title: "Review & Start" },
 ];
 
 export default function LandingPage() {
@@ -33,10 +59,12 @@ export default function LandingPage() {
     setActiveSessionId,
   } = useInterview();
 
+  const [step, setStep] = useState(0);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [resumeError, setResumeError] = useState("");
   const [file, setFile] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [extractedText, setExtractedText] = useState("");
   const [showPreview, setShowPreview] = useState(false);
@@ -44,10 +72,7 @@ export default function LandingPage() {
   const [activeSessions, setActiveSessions] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState("");
-
-  const handleTypeChange = (type) => {
-    setInterviewType(type);
-  };
+  const [deviceCheck, setDeviceCheck] = useState({ mic: null, camera: null, testing: false });
 
   const loadHistory = useCallback(async () => {
     if (!user?.access_token) return;
@@ -80,10 +105,8 @@ export default function LandingPage() {
     }
   }, [user?.access_token, loadHistory]);
 
-  const handleFileUpload = async (e) => {
-    const selectedFile = e.target.files[0];
+  const uploadSelectedFile = async (selectedFile) => {
     if (!selectedFile) return;
-
     setResumeError("");
     setExtractedText("");
     setFile(selectedFile);
@@ -110,6 +133,7 @@ export default function LandingPage() {
       if (res.data.status === "success") {
         setExtractedText(res.data.extracted_text);
         setShowPreview(true);
+        toast.success("Resume analyzed and saved for this interview.");
       }
     } catch (err) {
       setResumeError(
@@ -122,10 +146,32 @@ export default function LandingPage() {
     }
   };
 
+  const runDeviceCheck = async () => {
+    setDeviceCheck((prev) => ({ ...prev, testing: true }));
+    let micOk = false;
+    let camOk = false;
+    try {
+      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStream.getTracks().forEach((t) => t.stop());
+      micOk = true;
+    } catch {
+      micOk = false;
+    }
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+      camStream.getTracks().forEach((t) => t.stop());
+      camOk = true;
+    } catch {
+      camOk = false;
+    }
+    setDeviceCheck({ mic: micOk, camera: camOk, testing: false });
+  };
+
   const handleStart = async () => {
     setStartError("");
     if (!jobRole.trim()) {
-      setStartError("Please enter or select the target job role.");
+      setStartError("Please enter or select a target job role before starting.");
+      setStep(0);
       return;
     }
 
@@ -133,9 +179,7 @@ export default function LandingPage() {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (AudioContext) {
         const ctx = new AudioContext();
-        if (ctx.state === "suspended") {
-          ctx.resume();
-        }
+        if (ctx.state === "suspended") ctx.resume();
       }
     } catch {
       // Ignore audio context unlock failure
@@ -170,290 +214,540 @@ export default function LandingPage() {
     }
 
     setActiveSessionId(null);
-    setTimeout(() => {
-      navigate(`/interview${window.location.search}`);
-    }, 350);
+    navigate(`/interview${window.location.search}`);
+  };
+
+  const goNextStep = () => {
+    if (step === 0 && !jobRole.trim()) {
+      setStartError("Enter or select a target job role to continue.");
+      return;
+    }
+    setStartError("");
+    setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
   };
 
   return (
-    <div className="landing">
-      <div className="orb orb-1" />
-      <div className="orb orb-2" />
-      <div className="orb orb-3" />
+    <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+      {/* Header */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link to="/" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
+            <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] border border-[rgba(99,102,241,0.3)] text-xs font-bold text-[var(--accent-text)]">
+              IV
+            </span>
+            <span className="text-[15px] font-bold tracking-tight">IntelliView Pro</span>
+          </Link>
 
-      <nav className="navbar">
-        <div className="logo">
-          <span className="logo-icon">⚡</span> IntelliView Pro
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <ThemeToggle compact />
+            {user?.role === "candidate" && (
+              <>
+                <Link className="btn-ghost btn-sm" to="/candidate">
+                  <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
+                </Link>
+                <Link className="btn-ghost btn-sm" to="/candidate/reports">
+                  <History size={14} /> <span className="hidden sm:inline">Reports</span>
+                </Link>
+              </>
+            )}
+            {user ? (
+              <button type="button" className="btn-ghost btn-sm" onClick={logout}>
+                Sign Out
+              </button>
+            ) : (
+              <Link className="btn-primary btn-sm" to="/candidate/login">Sign In</Link>
+            )}
+          </div>
         </div>
-        <div className="nav-right">
-          <ThemeToggle />
-          {user?.role === "candidate" && (
-            <>
-              <Link className="btn-ghost btn-sm" to="/candidate">Dashboard</Link>
-              <Link className="btn-ghost btn-sm" to="/candidate/reports">Report History</Link>
-            </>
-          )}
-          <span className="badge">v2.0 Beta</span>
-          {user ? (
-            <div className="user-profile-nav">
-              <img
-                src={user.picture || "https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y"}
-                alt="profile"
-                className="profile-img"
-              />
-              <span className="profile-name">Hi, {user.given_name || user.name}</span>
-              <button type="button" className="btn-signout" onClick={logout}>Sign Out</button>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left Column: Setup Wizard */}
+          <section className="lg:col-span-7 space-y-6">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--accent-text)]">
+                AI Interview Setup
+              </p>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-heading)]">
+                Configure your interview session
+              </h1>
+              <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+                Choose your track, personalize with your resume, and verify readiness before starting.
+              </p>
             </div>
-          ) : (
-            <Link className="btn-signout" to="/candidate/login">Sign in</Link>
-          )}
-        </div>
-      </nav>
 
-      <main className="hero-container">
-        <div className="hero-left">
-          <h1 className="hero-title">
-            Ace Your Next
-            <br />
-            <span className="gradient-text">Interview</span>
-          </h1>
-          <p className="hero-sub">
-            The most realistic AI-driven interview simulator. Select your round,
-            describe your role, and get real-time feedback on your performance.
-          </p>
+            {/* Step Indicator */}
+            <nav aria-label="Interview setup steps" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {WIZARD_STEPS.map((item) => {
+                const active = step === item.id;
+                const done = step > item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id > 0 && !jobRole.trim()) {
+                        setStartError("Enter or select a target job role first.");
+                        return;
+                      }
+                      setStartError("");
+                      setStep(item.id);
+                    }}
+                    aria-current={active ? "step" : undefined}
+                    className={`relative flex items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-[var(--primary)] text-[var(--text-heading)]"
+                        : done
+                          ? "border-[var(--border)] bg-[var(--surface)] text-[var(--green-text)]"
+                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-heading)]"
+                    }`}
+                  >
+                    {active && (
+                      <Motion.span
+                        layoutId="wizard-step-bg"
+                        transition={MOTION_SPRING}
+                        className="absolute inset-0 rounded-[10px] bg-[var(--accent-soft)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-current text-[11px]">
+                      {done ? "✓" : item.id + 1}
+                    </span>
+                    <span className="relative z-10 truncate">{item.title}</span>
+                  </button>
+                );
+              })}
+            </nav>
 
-          {user && activeSessions.length > 0 && (
-            <div className="history-section animate-fade-in">
-              <h3 className="section-title">Resume Active Interview</h3>
-              <div className="history-list">
-                {activeSessions.slice(0, 3).map((sess) => (
-                  <div key={sess.id} className="history-item">
-                    <div className="history-meta">
-                      <span className="history-type">
-                        {sess.job_role} · {sess.interview_type.toUpperCase()}
-                        {sess.is_closed_book ? " · Closed-book" : ""}
-                      </span>
-                      <span className="history-date">
-                        Last saved {new Date((sess.draft_updated_at || sess.updated_at) * 1000).toLocaleString()}
-                      </span>
+            {/* Wizard Body */}
+            <AnimatedCard className="p-6">
+              <AnimatePresence mode="wait">
+                {step === 0 && (
+                  <Motion.div
+                    key="step-0"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2, ease: MOTION_EASE }}
+                    className="space-y-6"
+                  >
+                    <div className="space-y-2.5">
+                      <span className="form-label block">Interview Track</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setInterviewType("hr")}
+                          className={`flex items-start gap-3 rounded-[12px] border p-4 text-left transition-all ${
+                            interviewType === "hr"
+                              ? "border-[var(--primary)] bg-[var(--accent-soft)]"
+                              : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+                          }`}
+                        >
+                          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--accent-text)]">
+                            <UserCheck size={17} />
+                          </div>
+                          <div>
+                            <strong className="block text-sm text-[var(--text-heading)]">HR / Behavioral</strong>
+                            <span className="text-xs text-[var(--text-secondary)]">Communication, ownership &amp; STAR scenarios</span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setInterviewType("technical")}
+                          className={`flex items-start gap-3 rounded-[12px] border p-4 text-left transition-all ${
+                            interviewType === "technical"
+                              ? "border-[var(--primary)] bg-[var(--accent-soft)]"
+                              : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+                          }`}
+                        >
+                          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--accent-text)]">
+                            <Code2 size={17} />
+                          </div>
+                          <div>
+                            <strong className="block text-sm text-[var(--text-heading)]">Technical &amp; Coding</strong>
+                            <span className="text-xs text-[var(--text-secondary)]">Conceptual Q&amp;A + progressive coding challenges</span>
+                          </div>
+                        </button>
+                      </div>
                     </div>
-                    <Link
-                      className="btn-accent btn-sm"
-                      to={`/interview?session=${encodeURIComponent(sess.id)}`}
-                    >
-                      Resume interview
-                    </Link>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
-          {user && historyList.length > 0 && (
-            <div className="history-section animate-fade-in">
-              <div className="history-section-header">
-                <h3 className="section-title">Completed Final Reports</h3>
-                <Link className="history-all-link" to="/candidate/reports">Report History →</Link>
+                    <div className="space-y-2.5">
+                      <label className="form-label" htmlFor="target-job-role">Target Job Role</label>
+                      <div className="flex flex-wrap gap-2">
+                        {PRESET_ROLES.map((role) => (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => {
+                              setJobRole(role);
+                              setStartError("");
+                            }}
+                            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                              jobRole === role
+                                ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-heading)]"
+                            }`}
+                          >
+                            {role}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="target-job-role"
+                        className="text-input mt-2"
+                        type="text"
+                        value={jobRole}
+                        onChange={(e) => {
+                          setJobRole(e.target.value);
+                          setStartError("");
+                        }}
+                        placeholder="Or type a custom target role (e.g. Staff Platform Engineer)..."
+                      />
+                    </div>
+                  </Motion.div>
+                )}
+
+                {step === 1 && (
+                  <Motion.div
+                    key="step-1"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2, ease: MOTION_EASE }}
+                    className="space-y-4"
+                  >
+                    <div>
+                      <h2 className="text-base font-semibold text-[var(--text-heading)]">Personalize with Resume (Optional)</h2>
+                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                        Upload a PDF, DOCX, or TXT resume to tailor follow-up questions to your background.
+                      </p>
+                    </div>
+
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragging(true);
+                      }}
+                      onDragLeave={() => setIsDragging(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setIsDragging(false);
+                        const dropped = e.dataTransfer.files?.[0];
+                        if (dropped) uploadSelectedFile(dropped);
+                      }}
+                      className={`rounded-[12px] border-2 border-dashed p-8 text-center transition-colors ${
+                        isDragging
+                          ? "border-[var(--primary)] bg-[var(--accent-soft)]"
+                          : file
+                            ? "border-[var(--green)] bg-[var(--green-soft)]"
+                            : "border-[var(--border-strong)] bg-[var(--surface-subtle)]"
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        id="resume-input"
+                        hidden
+                        accept=".pdf,.docx,.txt"
+                        onChange={(e) => uploadSelectedFile(e.target.files?.[0])}
+                        disabled={isUploading || !user?.access_token}
+                      />
+                      <label htmlFor="resume-input" className="cursor-pointer flex flex-col items-center gap-2">
+                        <UploadCloud size={26} className="text-[var(--accent-text)]" aria-hidden="true" />
+                        {isUploading ? (
+                          <span className="text-sm font-medium text-[var(--text-heading)]">
+                            Processing resume text…
+                          </span>
+                        ) : file ? (
+                          <span className="text-sm font-semibold text-[var(--green-text)]">
+                            {file.name} · Context indexed
+                          </span>
+                        ) : !user?.access_token ? (
+                          <span className="text-sm text-[var(--text-secondary)]">
+                            Sign in to securely attach a resume to your account
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-sm font-medium text-[var(--text-heading)]">
+                              Drop your resume here, or click to browse
+                            </span>
+                            <span className="text-xs text-[var(--text-muted)]">PDF, DOCX, or TXT up to 10 MB</span>
+                          </>
+                        )}
+                      </label>
+                    </div>
+
+                    {extractedText && (
+                      <div className="flex items-center justify-between rounded-lg border border-[rgba(21,128,61,0.3)] bg-[var(--green-soft)] px-3.5 py-2.5 text-xs text-[var(--green-text)]">
+                        <span>Resume extracted and linked to your profile.</span>
+                        <button type="button" className="font-semibold underline" onClick={() => setShowPreview(true)}>
+                          View text
+                        </button>
+                      </div>
+                    )}
+                    {resumeError && (
+                      <p className="rounded-lg border border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] px-3 py-2 text-xs text-[var(--red-text)]" role="alert">
+                        {resumeError}
+                      </p>
+                    )}
+                  </Motion.div>
+                )}
+
+                {step === 2 && (
+                  <Motion.div
+                    key="step-2"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2, ease: MOTION_EASE }}
+                    className="space-y-5"
+                  >
+                    <label className="flex items-start gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isClosedBook}
+                        onChange={(e) => setIsClosedBook(e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-[var(--primary)]"
+                      />
+                      <div>
+                        <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text-heading)]">
+                          <ShieldCheck size={15} className="text-[var(--accent-text)]" /> Closed-book round mode
+                        </span>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
+                          Monitors tab inactivity exceeding 10 continuous seconds, restricts clipboard actions, and enables optional camera presence checks.
+                        </p>
+                      </div>
+                    </label>
+
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[var(--text-heading)]">Microphone &amp; Camera Check</h3>
+                          <p className="text-xs text-[var(--text-muted)]">Verify browser permissions before joining the room.</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={runDeviceCheck}
+                          disabled={deviceCheck.testing}
+                        >
+                          {deviceCheck.testing ? "Checking…" : "Check devices"}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 text-xs">
+                        <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                          <Mic size={14} className="text-[var(--text-muted)]" />
+                          <span className="flex-1">Microphone</span>
+                          {deviceCheck.mic === null ? (
+                            <span className="text-[var(--text-muted)]">Not checked</span>
+                          ) : deviceCheck.mic ? (
+                            <CheckCircle2 size={14} className="text-[var(--green-text)]" />
+                          ) : (
+                            <XCircle size={14} className="text-[var(--red-text)]" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                          <Camera size={14} className="text-[var(--text-muted)]" />
+                          <span className="flex-1">Camera</span>
+                          {deviceCheck.camera === null ? (
+                            <span className="text-[var(--text-muted)]">Not checked</span>
+                          ) : deviceCheck.camera ? (
+                            <CheckCircle2 size={14} className="text-[var(--green-text)]" />
+                          ) : (
+                            <XCircle size={14} className="text-[var(--red-text)]" />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {interviewType === "technical" && (
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="lm-studio-url">
+                          Local AI Analysis URL <span className="optional">(Optional LM Studio endpoint)</span>
+                        </label>
+                        <input
+                          id="lm-studio-url"
+                          className="text-input"
+                          type="text"
+                          value={lmStudioUrl}
+                          onChange={(e) => setLmStudioUrl(e.target.value)}
+                          placeholder="http://localhost:1234"
+                        />
+                      </div>
+                    )}
+                  </Motion.div>
+                )}
+
+                {step === 3 && (
+                  <Motion.div
+                    key="step-3"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2, ease: MOTION_EASE }}
+                    className="space-y-4"
+                  >
+                    <h2 className="text-base font-semibold text-[var(--text-heading)]">Ready to begin</h2>
+                    <dl className="divide-y divide-[var(--border-subtle)] rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] px-4 text-sm">
+                      <div className="flex items-center justify-between py-3">
+                        <dt className="text-[var(--text-secondary)]">Track</dt>
+                        <dd className="font-semibold text-[var(--text-heading)]">
+                          {interviewType === "technical" ? "Technical & Coding Round" : "HR / Behavioral Round"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between py-3">
+                        <dt className="text-[var(--text-secondary)]">Target role</dt>
+                        <dd className="font-semibold text-[var(--text-heading)]">{jobRole || "Not specified"}</dd>
+                      </div>
+                      <div className="flex items-center justify-between py-3">
+                        <dt className="text-[var(--text-secondary)]">Resume personalization</dt>
+                        <dd className="font-medium text-[var(--text-heading)]">{file ? file.name : "Standard role context"}</dd>
+                      </div>
+                      <div className="flex items-center justify-between py-3">
+                        <dt className="text-[var(--text-secondary)]">Closed-book mode</dt>
+                        <dd><StatusBadge status={isClosedBook ? "warning" : "neutral"} label={isClosedBook ? "Enabled" : "Standard"} /></dd>
+                      </div>
+                    </dl>
+
+                    {!user?.access_token && (
+                      <p className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+                        Tip: Sign in before starting if you want autosaved session recovery and saved Report History.
+                      </p>
+                    )}
+                  </Motion.div>
+                )}
+              </AnimatePresence>
+
+              {startError && (
+                <p className="mt-4 rounded-lg border border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] px-3 py-2 text-xs text-[var(--red-text)]" role="alert">
+                  {startError}
+                </p>
+              )}
+
+              {/* Wizard Footer Actions */}
+              <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={step === 0 || starting}
+                  onClick={() => setStep((s) => Math.max(0, s - 1))}
+                >
+                  <ArrowLeft size={14} /> Back
+                </button>
+
+                {step < WIZARD_STEPS.length - 1 ? (
+                  <AnimatedButton onClick={goNextStep} className="w-auto">
+                    Continue <ArrowRight size={14} />
+                  </AnimatedButton>
+                ) : (
+                  <AnimatedButton onClick={handleStart} loading={starting} disabled={isUploading} className="w-auto">
+                    <Play size={14} /> {starting ? "Starting session…" : "Start Interview"}
+                  </AnimatedButton>
+                )}
               </div>
-              <div className="history-list">
-                {historyList.slice(0, 3).map((rep) => {
-                  const date = new Date((rep.completed_at || rep.created_at) * 1000).toLocaleDateString();
-                  return (
+            </AnimatedCard>
+          </section>
+
+          {/* Right Column: Active Sessions & Completed Report History */}
+          <aside className="lg:col-span-5 space-y-5">
+            {user && activeSessions.length > 0 && (
+              <AnimatedCard className="p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[var(--text-heading)]">Resume active interview</h2>
+                  <StatusBadge status="in_progress" label={`${activeSessions.length} active`} />
+                </div>
+                <div className="space-y-2.5">
+                  {activeSessions.slice(0, 3).map((sess) => (
+                    <div
+                      key={sess.id}
+                      className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--text-heading)] truncate">
+                          {sess.job_role} · {sess.interview_type.toUpperCase()}
+                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          Saved {new Date((sess.draft_updated_at || sess.updated_at) * 1000).toLocaleString()}
+                        </p>
+                      </div>
+                      <Link
+                        className="btn-primary btn-sm shrink-0"
+                        to={`/interview?session=${encodeURIComponent(sess.id)}`}
+                      >
+                        Resume
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </AnimatedCard>
+            )}
+
+            <AnimatedCard className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[var(--text-heading)]">Completed final reports</h2>
+                {user?.role === "candidate" && (
+                  <Link className="text-xs font-semibold text-[var(--accent-text)] hover:underline no-underline" to="/candidate/reports">
+                    View all →
+                  </Link>
+                )}
+              </div>
+
+              {!user ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Sign in to view your completed evaluation reports and resume interrupted interviews.
+                </p>
+              ) : loadingHistory ? (
+                <p className="text-xs text-[var(--text-muted)]" role="status">Loading saved sessions…</p>
+              ) : historyError ? (
+                <div className="space-y-2" role="alert">
+                  <p className="text-xs text-[var(--red-text)]">{historyError}</p>
+                  <button type="button" className="btn-ghost btn-sm" onClick={loadHistory}>Retry</button>
+                </div>
+              ) : historyList.length === 0 ? (
+                <div className="flex items-center gap-3 rounded-[10px] border border-dashed border-[var(--border)] p-4 text-xs text-[var(--text-muted)]">
+                  <FileText size={16} className="shrink-0" />
+                  <span>No completed final reports yet. Unfinished sessions never appear here.</span>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {historyList.slice(0, 4).map((rep) => (
                     <Link
                       key={rep.id}
                       to={`/report?session=${encodeURIComponent(rep.id)}&view=1`}
-                      className="history-item history-item-link"
+                      className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 hover:border-[var(--primary)] no-underline transition-colors"
                     >
-                      <div className="history-meta">
-                        <span className="history-type">
-                          {rep.job_role || "Interview"} · {rep.session_type.toUpperCase()} Round
-                        </span>
-                        <span className="history-date">Completed {date}</span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--text-heading)] truncate">
+                          {rep.job_role || "Interview"} · {rep.session_type.toUpperCase()}
+                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          Completed {new Date((rep.completed_at || rep.created_at) * 1000).toLocaleDateString()}
+                        </p>
                       </div>
-                      <div className="history-score">
-                        Score: <span className="score-val">{rep.overall_score ?? "N/A"}/100</span>
-                      </div>
+                      <StatusBadge
+                        status="completed"
+                        label={rep.overall_score != null ? `${rep.overall_score}/100` : "Completed"}
+                      />
                     </Link>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          {user && loadingHistory && <p className="input-hint">Loading interview history…</p>}
-          {user && historyError && (
-            <div className="history-error-box" role="alert">
-              <p>{historyError}</p>
-              <button type="button" className="btn-ghost btn-sm" onClick={loadHistory}>Retry</button>
-            </div>
-          )}
-        </div>
-
-        <div className="hero-right">
-          <div className="setup-card">
-            <div className="form-group">
-              <label className="form-label">
-                Personalize with Resume{" "}
-                <span className="optional">(Recommended)</span>
-              </label>
-              <div
-                className={`upload-zone ${file ? "file-selected" : ""} ${isUploading ? "uploading" : ""}`}
-              >
-                <input
-                  type="file"
-                  id="resume-input"
-                  hidden
-                  accept=".pdf,.docx,.txt"
-                  onChange={handleFileUpload}
-                  disabled={isUploading || !user?.access_token}
-                />
-                <label htmlFor="resume-input" className="upload-label">
-                  {isUploading ? (
-                    <span className="upload-loading-text">
-                      <span className="spinner-sm" /> Processing RAG Knowledge...
-                    </span>
-                  ) : file ? (
-                    <span className="file-name-display">
-                      📄 {file.name} (Stored in Vector DB)
-                    </span>
-                  ) : !user?.access_token ? (
-                    "Sign in to securely save resume personalization"
-                  ) : (
-                    "📤 Click to upload Resume for Personalized Q&A"
-                  )}
-                </label>
-              </div>
-              {extractedText && (
-                <p className="input-hint success">
-                  ✓ Knowledge base updated with your experience.
-                </p>
+                  ))}
+                </div>
               )}
-              {resumeError && <p className="form-error" role="alert">{resumeError}</p>}
-              {!user?.access_token && (
-                <p className="input-hint">Sign in to securely save resume personalization.</p>
-              )}
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Select Interview Path</label>
-              <div className="toggle-group">
-                <button
-                  type="button"
-                  className={`toggle-btn ${interviewType === "hr" ? "active" : ""}`}
-                  onClick={() => handleTypeChange("hr")}
-                >
-                  <span className="icon">👤</span>
-                  <div className="btn-txt">
-                    <strong>HR Round</strong>
-                    <span>Behavioral &amp; Cultural</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`toggle-btn ${interviewType === "technical" ? "active" : ""}`}
-                  onClick={() => handleTypeChange("technical")}
-                >
-                  <span className="icon">💻</span>
-                  <div className="btn-txt">
-                    <strong>Technical</strong>
-                    <span>Coding &amp; Architecture</span>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label className="closed-book-toggle">
-                <input
-                  type="checkbox"
-                  checked={isClosedBook}
-                  onChange={(e) => setIsClosedBook(e.target.checked)}
-                />
-                <span>
-                  <strong>Closed-book round</strong>
-                  <small>Records a notice if this tab stays hidden for more than 10 seconds during the active round.</small>
-                </span>
-              </label>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="target-job-role">Target Job Role</label>
-              <div className="role-suggestions">
-                {PRESET_ROLES.map((role) => (
-                  <button
-                    key={role}
-                    type="button"
-                    className={`role-chip ${jobRole === role ? "active" : ""}`}
-                    onClick={() => setJobRole(role)}
-                  >
-                    {role}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                id="target-job-role"
-                className="text-input"
-                type="text"
-                value={jobRole}
-                onChange={(e) => setJobRole(e.target.value)}
-                placeholder="Or type a custom role..."
-              />
-            </div>
-
-            {interviewType === "technical" && (
-              <div className="form-group animate-fade-in">
-                <label className="form-label" htmlFor="lm-studio-url">
-                  Local AI Analysis <span className="optional">(LM Studio)</span>
-                </label>
-                <input
-                  id="lm-studio-url"
-                  className="text-input"
-                  type="text"
-                  value={lmStudioUrl}
-                  onChange={(e) => setLmStudioUrl(e.target.value)}
-                  placeholder="http://localhost:1234"
-                />
-                <p className="input-hint">
-                  Enable local Phi-3 or Llama for real-time code critiques.
-                </p>
-              </div>
-            )}
-
-            {startError && <p className="form-error" role="alert">{startError}</p>}
-
-            <button
-              type="button"
-              className={`btn-primary ${starting ? "loading" : ""}`}
-              onClick={handleStart}
-              disabled={starting || isUploading}
-            >
-              {starting ? (
-                <>
-                  <span className="spinner-sm" /> Initializing AI...
-                </>
-              ) : (
-                "Start Interview →"
-              )}
-            </button>
-          </div>
+            </AnimatedCard>
+          </aside>
         </div>
       </main>
 
-      {showPreview && (
-        <ResumePreview
-          text={extractedText}
-          onConfirm={() => setShowPreview(false)}
-          onCancel={() => {
-            setShowPreview(false);
-            setFile(null);
-            setExtractedText("");
-          }}
-        />
-      )}
-
-      <footer className="landing-footer">
-        <p>Your completed reports and active drafts are saved to your authenticated account.</p>
-      </footer>
-    </div>
+      <ResumePreview
+        text={showPreview ? extractedText : ""}
+        onConfirm={() => setShowPreview(false)}
+        onCancel={() => {
+          setShowPreview(false);
+          setFile(null);
+          setExtractedText("");
+        }}
+      />
+    </AnimatedPage>
   );
 }

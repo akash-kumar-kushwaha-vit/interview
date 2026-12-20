@@ -17,6 +17,7 @@ export default function CodeEditorSurface({
   onChange,
   language = "python",
   theme = "dark",
+  fontSize = 13.5,
   ariaLabel,
   readOnly = false,
   className = "",
@@ -43,27 +44,41 @@ export default function CodeEditorSurface({
   const languageLoadFailed = languageResult?.language === language && languageResult.failed;
 
   if (languageLoadFailed) {
-    return <p className="code-editor-load-error" role="alert">Couldn’t load syntax support for this language. Retry by reloading the editor.</p>;
+    return (
+      <p className="rounded-lg border border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] p-3 text-xs text-[var(--red-text)]" role="alert">
+        Couldn’t load syntax support for this language. Reload the page to retry.
+      </p>
+    );
   }
   if (!languageExtension) {
-    return <div className={`code-editor-loading ${className}`.trim()} role="status">Loading {language} editor…</div>;
+    return (
+      <div className={`grid place-items-center min-h-[240px] text-xs text-[var(--text-muted)] ${className}`.trim()} role="status">
+        Loading {language} editor…
+      </div>
+    );
   }
 
   return (
-    <CodeMirror
-      className={`code-editor-surface ${className}`.trim()}
-      value={value}
-      onChange={onChange}
-      extensions={[languageExtension]}
-      theme={theme === "light" ? "light" : oneDark}
-      aria-label={ariaLabel}
-      readOnly={readOnly}
-      basicSetup={{
-        lineNumbers: true,
-        highlightActiveLine: true,
-        foldGutter: true,
-        autocompletion: false,
-      }}
-    />
+    <div style={{ fontSize: `${fontSize}px` }} className={`h-full w-full ${className}`.trim()}>
+      <CodeMirror
+        className="code-editor-surface h-full"
+        value={value}
+        onChange={onChange}
+        extensions={[languageExtension]}
+        theme={theme === "light" ? "light" : oneDark}
+        aria-label={ariaLabel}
+        readOnly={readOnly}
+        indentWithTab
+        basicSetup={{
+          lineNumbers: true,
+          highlightActiveLine: true,
+          foldGutter: true,
+          bracketMatching: true,
+          closeBrackets: true,
+          indentOnInput: true,
+          autocompletion: false,
+        }}
+      />
+    </div>
   );
 }

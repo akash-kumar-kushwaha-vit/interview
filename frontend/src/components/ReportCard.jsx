@@ -1,30 +1,7 @@
-import React from "react";
+import { CheckCircle2, AlertTriangle, Sparkles, Target, Code2 } from "lucide-react";
 import { useInterview } from "../store/interviewStore";
-import "../styles/ReportCard.css";
-
-const ProgressBar = ({ label, score }) => {
-  if (typeof score !== "number" || !Number.isFinite(score)) {
-    return (
-      <div className="report-bar-row">
-        <span className="bar-label">{label}</span>
-        <span className="bar-visual">Not provided by evaluator</span>
-      </div>
-    );
-  }
-
-  const totalBlocks = 10;
-  const activeBlocks = Math.round(score / 10);
-  const bar = "█".repeat(activeBlocks) + "░".repeat(totalBlocks - activeBlocks);
-
-  return (
-    <div className="report-bar-row">
-      <span className="bar-label">{label}</span>
-      <span className="bar-visual">
-        {bar} {score}%
-      </span>
-    </div>
-  );
-};
+import { AnimatedCard, ChartCard, StatusBadge } from "./ui/AnimatedPrimitives";
+import { AnimatedProgressBar, AnimatedScoreRing, RadarSkillChart } from "./ui/AnalyticsCharts";
 
 export default function ReportCard({ data }) {
   const { questionResults, interviewType } = useInterview();
@@ -35,142 +12,172 @@ export default function ReportCard({ data }) {
     ? data.question_results
     : questionResults;
 
+  const scores = data.scores || {};
+  const radarMetrics = [
+    { label: "Technical", value: scores.technical },
+    { label: "Problem Solving", value: scores.problem_solving },
+    { label: "Communication", value: scores.communication },
+    { label: "Confidence", value: scores.confidence },
+    { label: "Code Quality", value: scores.code_quality },
+  ];
+
+  const overallScore = Number.isFinite(Number(data.overall_score))
+    ? Number(data.overall_score)
+    : (() => {
+      const vals = radarMetrics.map((m) => m.value).filter((v) => typeof v === "number" && Number.isFinite(v));
+      return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    })();
+
   return (
-    <div className="report-card-main">
-      {/* 1. EXECUTIVE SUMMARY */}
-      <section className="report-section">
-        <h3 className="section-title">🧾 1. Executive Summary</h3>
-        <div className="summary-inner">
-          <p>
-            <strong>Performance:</strong> {data.executive_summary.performance}
-          </p>
-          <p>
-            <strong>Strengths:</strong> {data.executive_summary.strengths}
-          </p>
-          <p>
-            <strong>Critical Weakness:</strong>{" "}
-            {data.executive_summary.weaknesses}
-          </p>
-          <div className="final-verdict-tag">
-            Recommendation:{" "}
-            <span>{data.executive_summary.final_recommendation}</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. OVERALL DASHBOARD */}
-      <section className="report-section">
-        <h3 className="section-title">📊 2. Overall Performance Dashboard</h3>
-        <div className="dashboard-bars">
-          <ProgressBar label="Technical Skills" score={data.scores.technical} />
-          <ProgressBar
-            label="Problem Solving"
-            score={data.scores.problem_solving}
+    <div className="space-y-6 text-left">
+      {/* Top Overview Bento */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
+        <AnimatedCard className="md:col-span-4 p-6 flex flex-col items-center justify-center text-center gap-3">
+          <AnimatedScoreRing score={overallScore} size={136} label="Overall Score" />
+          <StatusBadge
+            status={data.executive_summary?.final_recommendation}
+            label={data.executive_summary?.final_recommendation || "Evaluated"}
           />
-          <ProgressBar
-            label="Communication"
-            score={data.scores.communication}
-          />
-          <ProgressBar label="Confidence" score={data.scores.confidence} />
-          <ProgressBar label="Code Quality" score={data.scores.code_quality} />
-        </div>
-      </section>
+          {data.is_closed_book && (
+            <p className="text-xs text-[var(--text-muted)]">
+              Closed-book warnings: <strong>{data.tab_warning_count ?? 0}</strong>
+            </p>
+          )}
+        </AnimatedCard>
 
-      {/* 3. RAG KNOWLEDGE EVALUATION */}
-      <section className="report-section">
-        <h3 className="section-title">🧠 3. RAG-Based Knowledge Evaluation</h3>
-        <div className="rag-eval-grid">
-          <div className="rag-box success">
-            <strong>✔ Concepts Covered</strong>
-            <p>{data.rag_evaluation.covered.length ? data.rag_evaluation.covered.join(", ") : "No evaluation provided."}</p>
+        <AnimatedCard className="md:col-span-8 p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Sparkles size={16} className="text-[var(--accent-text)]" aria-hidden="true" />
+            <h3 className="text-base font-semibold text-[var(--text-heading)]">Executive Summary</h3>
           </div>
-          <div className="rag-box danger">
-            <strong>❌ Missing Concepts</strong>
-            <p>{data.rag_evaluation.missing.length ? data.rag_evaluation.missing.join(", ") : "No evaluation provided."}</p>
+          <div className="space-y-3 text-sm leading-relaxed text-[var(--text)]">
+            <p>
+              <strong className="text-[var(--text-heading)]">Performance: </strong>
+              <span className="text-[var(--text-secondary)]">{data.executive_summary?.performance || data.summary}</span>
+            </p>
+            <p>
+              <strong className="text-[var(--text-heading)]">Strengths: </strong>
+              <span className="text-[var(--text-secondary)]">{data.executive_summary?.strengths || "—"}</span>
+            </p>
+            <p>
+              <strong className="text-[var(--text-heading)]">Areas to improve: </strong>
+              <span className="text-[var(--text-secondary)]">{data.executive_summary?.weaknesses || "—"}</span>
+            </p>
           </div>
-          <div className="rag-box warning">
-            <strong>⚠ Partial Understanding</strong>
-            <p>{data.rag_evaluation.partial.length ? data.rag_evaluation.partial.join(", ") : "No evaluation provided."}</p>
-          </div>
-        </div>
-      </section>
+        </AnimatedCard>
+      </div>
 
-      {/* 4. PROGRESSIVE CODING ROUND DETAILS */}
+      {/* Analytics Row: Radar + Skill Bars */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+        <ChartCard title="Competency Profile" subtitle="Multi-dimensional interview radar" className="md:col-span-5">
+          <RadarSkillChart metrics={radarMetrics} />
+        </ChartCard>
+
+        <ChartCard title="Score Breakdown" subtitle="Evaluated skills across categories" className="md:col-span-7">
+          <div className="space-y-3.5 pt-1">
+            {radarMetrics.map((m) => (
+              <AnimatedProgressBar key={m.label} label={m.label} score={m.value} />
+            ))}
+          </div>
+        </ChartCard>
+      </div>
+
+      {/* RAG Knowledge Coverage */}
+      {data.rag_evaluation && (
+        <AnimatedCard className="p-6 space-y-4">
+          <h3 className="text-base font-semibold text-[var(--text-heading)]">Knowledge &amp; Topic Coverage</h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="rounded-[10px] border border-[rgba(21,128,61,0.28)] bg-[var(--green-soft)] p-4 text-xs space-y-1.5">
+              <strong className="inline-flex items-center gap-1.5 text-[var(--green-text)]">
+                <CheckCircle2 size={14} /> Concepts Covered
+              </strong>
+              <p className="text-[var(--text)] leading-relaxed">
+                {data.rag_evaluation.covered?.length ? data.rag_evaluation.covered.join(", ") : "No concepts listed."}
+              </p>
+            </div>
+
+            <div className="rounded-[10px] border border-[rgba(180,83,9,0.28)] bg-[var(--yellow-soft)] p-4 text-xs space-y-1.5">
+              <strong className="inline-flex items-center gap-1.5 text-[var(--yellow-text)]">
+                <Target size={14} /> Partial Understanding
+              </strong>
+              <p className="text-[var(--text)] leading-relaxed">
+                {data.rag_evaluation.partial?.length ? data.rag_evaluation.partial.join(", ") : "None flagged."}
+              </p>
+            </div>
+
+            <div className="rounded-[10px] border border-[rgba(220,38,38,0.28)] bg-[var(--red-soft)] p-4 text-xs space-y-1.5">
+              <strong className="inline-flex items-center gap-1.5 text-[var(--red-text)]">
+                <AlertTriangle size={14} /> Missing Concepts
+              </strong>
+              <p className="text-[var(--text)] leading-relaxed">
+                {data.rag_evaluation.missing?.length ? data.rag_evaluation.missing.join(", ") : "None flagged."}
+              </p>
+            </div>
+          </div>
+        </AnimatedCard>
+      )}
+
+      {/* Technical Coding Challenges */}
       {effectiveType === "technical" && effectiveResults && effectiveResults.length > 0 && (
-        <section className="report-section">
-          <h3 className="section-title">💻 4. Technical Coding Round Details</h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px", marginTop: "12px" }}>
+        <AnimatedCard className="p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Code2 size={16} className="text-[var(--accent-text)]" aria-hidden="true" />
+            <h3 className="text-base font-semibold text-[var(--text-heading)]">Technical Coding Round Details</h3>
+          </div>
+          <div className="space-y-3">
             {effectiveResults.map((res, idx) => {
               if (!res) return null;
-              const statusColor =
-                res.verdict === "PASS"
-                  ? "#10b981"
-                  : res.verdict === "PARTIAL"
-                  ? "#f59e0b"
-                  : "#ef4444";
               return (
-                <div key={idx} style={{
-                  background: "rgba(255, 255, 255, 0.02)",
-                  border: "1px solid rgba(255, 255, 255, 0.06)",
-                  borderLeft: `4px solid ${statusColor}`,
-                  padding: "16px",
-                  borderRadius: "8px"
-                }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                    <h4 style={{ margin: 0, color: "#fff", fontSize: "15px" }}>Challenge {idx + 1} ({res.difficulty?.toUpperCase()})</h4>
-                    <span style={{
-                      background: statusColor,
-                      color: "#fff",
-                      fontSize: "11px",
-                      fontWeight: "700",
-                      padding: "4px 8px",
-                      borderRadius: "4px"
-                    }}>{res.verdict}</span>
-                  </div>
-                  <div style={{ fontSize: "13px", color: "var(--text-muted)", marginBottom: "8px" }}>
-                    Score: <strong style={{ color: "#fff" }}>{res.score}/100</strong>
+                <article key={idx} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-[var(--text-heading)]">
+                      Challenge {idx + 1} {res.difficulty ? `(${res.difficulty.toUpperCase()})` : ""}
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[var(--text-heading)]">{res.score}/100</span>
+                      <StatusBadge status={res.verdict} label={res.verdict} />
+                    </div>
                   </div>
                   {res.feedback && (
-                    <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)", lineHeight: "1.5" }}>{res.feedback}</p>
+                    <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{res.feedback}</p>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
-        </section>
+        </AnimatedCard>
       )}
 
-      {/* 8. IMPROVEMENT PLAN */}
-      <section className="report-section">
-        <h3 className="section-title">🧾 8. Personalized Improvement Plan</h3>
-        <div className="improvement-grid">
-          <div className="imp-col">
-            <h4>Technical</h4>
-            <ul>
-              {data.improvement_plan.technical.length === 0 && <li>No technical recommendations provided.</li>}
-              {data.improvement_plan.technical.map((item, i) => (
-                <li key={i}>{item}</li>
-              ))}
-            </ul>
+      {/* Personalized Improvement Plan */}
+      {data.improvement_plan && (
+        <AnimatedCard className="p-6 space-y-4">
+          <h3 className="text-base font-semibold text-[var(--text-heading)]">Personalized Improvement Plan</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-sm">
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">Technical Focus</h4>
+              <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm text-[var(--text-secondary)]">
+                {(!data.improvement_plan.technical || data.improvement_plan.technical.length === 0) && (
+                  <li>No technical recommendations provided.</li>
+                )}
+                {(data.improvement_plan.technical || []).map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">Actionable Next Steps</h4>
+              <ol className="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-[var(--text-secondary)]">
+                {(!data.improvement_plan.steps || data.improvement_plan.steps.length === 0) && (
+                  <li>No next steps provided.</li>
+                )}
+                {(data.improvement_plan.steps || []).map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ol>
+            </div>
           </div>
-          <div className="imp-col">
-            <h4>Actionable Next Steps</h4>
-            <ol>
-              {data.improvement_plan.steps.length === 0 && <li>No next steps provided.</li>}
-              {data.improvement_plan.steps.map((item, i) => (
-                <li key={i}>{item}</li>
-              ))}
-            </ol>
-          </div>
-        </div>
-      </section>
-
-      <footer className="report-card-footer">
-        <div className="final-decision-badge">
-          Decision: {data.executive_summary.final_recommendation}
-        </div>
-        <p className="impact-statement">No AI confidence score was provided by the evaluator.</p>
-      </footer>
+        </AnimatedCard>
+      )}
     </div>
   );
 }

@@ -1,18 +1,32 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Mic,
+  MicOff,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  WifiOff,
+  X,
+} from "lucide-react";
 import { useInterview } from "../store/interviewStore";
 import { useClosedBookVisibility } from "../hooks/useClosedBookVisibility";
 import ChatMessage from "../components/ChatMessage";
 import CodeEditor from "../components/CodeEditor";
 import QuestionTracker from "../components/QuestionTracker";
 import ThemeToggle from "../components/ThemeToggle";
+import { ConfirmationDialog, StatusBadge } from "../components/ui/AnimatedPrimitives";
 import { useProctoringEvents } from "../hooks/useProctoringEvents";
 import { useFaceDetection } from "../hooks/useFaceDetection";
 import { useClipboardRestriction } from "../hooks/useClipboardRestriction";
 import { ProctoringStatus, ProctoringWarningDialog, ClipboardNotice } from "../components/ProctoringStatus";
 import { createEpisodeId } from "../utils/proctoringConfig";
-import "../styles/InterviewPage.css";
 
 const FALLBACK_Q1 = "Given an array of integers, return indices of the two numbers such that they add up to a specific target.";
 
@@ -104,9 +118,21 @@ export default function InterviewPage() {
   const currentAudioRef = useRef(null);
 
   const [isRecording, setIsRecording] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const [lastAnalysis, setLastAnalysis] = useState(null);
+
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
 
   const isTechnical = interviewType === "technical";
   const questionKey = isTechnical ? `q_${currentQuestionIdx}` : "scratch";
@@ -1143,23 +1169,25 @@ export default function InterviewPage() {
 
   if (sessionLoading) {
     return (
-      <main className="interview-state-screen" role="status">
-        <div className="spinner-large" />
-        <p>Restoring your interview session…</p>
+      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6" role="status">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="spinner-large" />
+          <p className="text-sm font-medium text-[var(--text-secondary)]">Restoring your interview session…</p>
+        </div>
       </main>
     );
   }
 
   if (sessionError) {
     return (
-      <main className="interview-state-screen">
-        <section className="interview-state-card" role="alert">
-          <h1>Unable to open interview session</h1>
-          <p>{sessionError}</p>
-          <div className="interview-state-actions">
+      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
+        <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 shadow-[var(--shadow-card)]" role="alert">
+          <h1 className="text-xl font-bold text-[var(--text-heading)]">Unable to open interview session</h1>
+          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{sessionError}</p>
+          <div className="flex flex-wrap gap-2.5 pt-2">
             <Link className="btn-ghost" to="/candidate/reports">Report History</Link>
             <Link className="btn-ghost" to="/practice">New Interview</Link>
-            <Link className="btn-primary" to="/candidate/login">Sign in</Link>
+            <Link className="btn-primary w-auto" to="/candidate/login">Sign in</Link>
           </div>
         </section>
       </main>
@@ -1168,13 +1196,13 @@ export default function InterviewPage() {
 
   if (sessionStatus === "completed" && sessionId) {
     return (
-      <main className="interview-state-screen">
-        <section className="interview-state-card">
-          <p className="eyebrow">Session completed</p>
-          <h1>This interview has already finished</h1>
-          <p>Your final evaluation report is saved in your Report History.</p>
-          <div className="interview-state-actions">
-            <Link className="btn-primary" to={`/report?session=${encodeURIComponent(sessionId)}`}>View Final Report</Link>
+      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
+        <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 shadow-[var(--shadow-card)]">
+          <StatusBadge status="completed" label="Session completed" />
+          <h1 className="text-xl font-bold text-[var(--text-heading)]">This interview has already finished</h1>
+          <p className="text-sm text-[var(--text-secondary)]">Your final evaluation report is saved in your Report History.</p>
+          <div className="flex flex-wrap gap-2.5 pt-2">
+            <Link className="btn-primary w-auto" to={`/report?session=${encodeURIComponent(sessionId)}`}>View Final Report</Link>
             <Link className="btn-ghost" to="/candidate/reports">Report History</Link>
           </div>
         </section>
@@ -1183,78 +1211,129 @@ export default function InterviewPage() {
   }
 
   const isQuizMode = isTechnical && searchParams.get("coding") !== "0";
+  const showEditorPanel = !isTechnical || isQuizMode;
 
   return (
-    <div className={`interview-layout ${isQuizMode ? "quiz-mode" : ""}`}>
-      <header className="interview-top-bar">
-        <div className="logo-section">⚡ IntelliView Pro</div>
-        <div className="session-info">
-          <ThemeToggle />
+    <div className="min-h-screen lg:h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] lg:overflow-hidden">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md px-4 sm:px-6 py-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[var(--accent-soft)] border border-[rgba(99,102,241,0.3)] text-xs font-bold text-[var(--accent-text)]">
+            IV
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-[var(--text-heading)] truncate">
+                {jobRole || "Interview Room"}
+              </span>
+              <StatusBadge status="accent" label={interviewType === "technical" ? "Technical" : "HR Round"} />
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {isTechnical ? (phase === "quiz" ? `Coding Challenge ${currentQuestionIdx + 1}` : `Conceptual Stage ${Math.max(1, technicalIntroStage)}`) : "Behavioral Interview"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isOnline && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[rgba(220,38,38,0.35)] bg-[var(--red-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--red-text)]">
+              <WifiOff size={12} /> Offline
+            </span>
+          )}
+
           {user?.access_token && (
-            <div className={`draft-save-status status-${saveStatus}`} role="status" aria-live="polite">
-              {saveStatus === "saving" && <span>Saving…</span>}
-              {saveStatus === "saved" && <span>Saved</span>}
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium" role="status" aria-live="polite">
+              {saveStatus === "saving" && (
+                <span className="inline-flex items-center gap-1.5 text-[var(--accent-text)]">
+                  <Loader2 size={12} className="animate-spin" /> Saving…
+                </span>
+              )}
+              {saveStatus === "saved" && (
+                <span className="inline-flex items-center gap-1 text-[var(--green-text)]">
+                  <CheckCircle2 size={12} /> Saved
+                </span>
+              )}
               {saveStatus === "failed" && (
                 <button
                   type="button"
-                  className="draft-retry-btn"
+                  className="inline-flex items-center gap-1 font-semibold text-[var(--red-text)] underline"
                   onClick={() => saveDraftNow()}
                 >
-                  Couldn’t save — retry
+                  <AlertTriangle size={12} /> Couldn’t save — retry
                 </button>
               )}
             </div>
           )}
+
           {isClosedBook && (
             <span
-              className={`badge closed-book-badge ${isClosedBookRoundActive ? "active" : "inactive"}`}
-              aria-label={`Closed-book round ${isClosedBookRoundActive ? "active" : "inactive"}, warnings ${warningCount}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                isClosedBookRoundActive
+                  ? "border-[rgba(180,83,9,0.35)] bg-[var(--yellow-soft)] text-[var(--yellow-text)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]"
+              }`}
+              aria-label={`Closed-book round ${isClosedBookRoundActive ? "active" : "inactive"}, warnings ${combinedWarningCount}`}
             >
-              {isClosedBookRoundActive ? "Closed-book active" : "Closed-book ended"}
-              {combinedWarningCount > 0 ? ` · Warnings: ${combinedWarningCount}` : ""}
+              <ShieldCheck size={13} />
+              {isClosedBookRoundActive ? "Closed-book" : "Ended"}
+              {combinedWarningCount > 0 ? ` · ${combinedWarningCount}/5` : ""}
             </span>
           )}
-          <div className={`timer-display ${timeLeft < 300 ? "urgent" : ""}`}>
+
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 font-mono text-sm font-semibold tabular-nums ${
+              timeLeft < 300
+                ? "border-[rgba(220,38,38,0.45)] bg-[var(--red-soft)] text-[var(--red-text)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-heading)]"
+            }`}
+            aria-live="off"
+          >
+            <Clock size={13} aria-hidden="true" />
             {formatTime(timeLeft)}
           </div>
-          <span className="badge">{interviewType.toUpperCase()} ROUND</span>
-          <button type="button" className="btn-end-session" onClick={handleEndInterview}>
+
+          <ThemeToggle compact />
+
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-[8px] border border-[rgba(220,38,38,0.35)] bg-[var(--red-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--red-text)] hover:opacity-90"
+            onClick={handleEndInterview}
+          >
             Finish Interview
           </button>
         </div>
       </header>
 
+      {/* Banners */}
       {saveStatus === "failed" && saveErrorMsg && (
-        <div className="interview-notice-banner error-notice" role="alert">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] px-4 sm:px-6 py-2.5 text-xs text-[var(--red-text)]" role="alert">
           <p>{saveErrorMsg}</p>
-          <div className="notice-actions">
-            <button type="button" className="btn-ghost btn-sm" onClick={() => saveDraftNow()}>
-              Retry save
-            </button>
-          </div>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => saveDraftNow()}>
+            Retry save
+          </button>
         </div>
       )}
 
       {bannerVisible && isClosedBook && (
         <div
-          className="interview-notice-banner warning-notice"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(180,83,9,0.35)] bg-[var(--yellow-soft)] px-4 sm:px-6 py-2.5 text-xs text-[var(--text-heading)]"
           role="alert"
           aria-live="polite"
           onKeyDown={(e) => {
             if (e.key === "Escape") dismissBanner();
           }}
         >
-          <div className="notice-copy">
-            <strong>Closed-book round notice</strong>
-            <p>
-              The closed-book interview tab was inactive for over 10 seconds. Please keep this tab active during the round.
-              {" "}Current warning count: <strong>{combinedWarningCount}</strong>.
+          <div className="space-y-0.5">
+            <strong className="inline-flex items-center gap-1.5">
+              <AlertTriangle size={14} className="text-[var(--yellow-text)]" /> Closed-book round notice
+            </strong>
+            <p className="text-[var(--text-secondary)]">
+              The closed-book interview tab was inactive for over 10 continuous seconds. Keep this tab focused. Current warning count:{" "}
+              <strong>{combinedWarningCount}</strong>.
             </p>
-            {failedWarning && (
-              <p className="notice-suberror">{failedWarning.message}</p>
-            )}
+            {failedWarning && <p className="text-[var(--red-text)]">{failedWarning.message}</p>}
           </div>
-          <div className="notice-actions">
+          <div className="flex items-center gap-2">
             {failedWarning && (
               <button
                 type="button"
@@ -1271,31 +1350,23 @@ export default function InterviewPage() {
               onClick={dismissBanner}
               aria-label="Dismiss closed-book tab inactivity notice"
             >
-              Dismiss
+              <X size={13} /> Dismiss
             </button>
           </div>
         </div>
       )}
 
-      {isClosedBookRoundActive && (
-        <>
-          <ProctoringStatus
-            videoRef={faceDetection.videoRef}
-            status={faceDetection.status}
-            message={faceDetection.message}
-            remainingMs={faceDetection.remainingMs}
-            warningCount={combinedWarningCount}
-          />
-          <ProctoringWarningDialog
-            warning={proctorWarningMessage}
-            warningCount={combinedWarningCount}
-            onAcknowledge={() => setProctorWarningMessage("")}
-          />
-          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
-        </>
-      )}
-
-      <div className="panels-container" data-closed-book-restricted={isClosedBookRoundActive ? "true" : "false"}>
+      {/* Main Split Workspace */}
+      <div
+        className={`flex-1 min-h-0 p-3 sm:p-4 grid gap-4 ${
+          isQuizMode
+            ? "grid-cols-1 lg:grid-cols-[190px_minmax(0,1fr)_minmax(0,1.05fr)]"
+            : showEditorPanel
+              ? "grid-cols-1 lg:grid-cols-2"
+              : "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px]"
+        }`}
+        data-closed-book-restricted={isClosedBookRoundActive ? "true" : "false"}
+      >
         {isQuizMode && (
           <QuestionTracker
             questions={questions}
@@ -1305,22 +1376,42 @@ export default function InterviewPage() {
           />
         )}
 
-        <div className="panel panel-chat">
-          {lastAnalysis && (
-            <div className="nlp-indicator">
-              <span>Tone: {lastAnalysis.tone || "Analyzing..."}</span>
+        {/* Chat & AI Interviewer Panel */}
+        <section className="panel min-h-[460px] lg:min-h-0 flex flex-col">
+          <div className="panel-header justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                <Bot size={15} />
+              </span>
+              <div>
+                <div className="panel-title">AI Interviewer</div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {isSending ? "Evaluating and responding…" : isRecording ? "Listening to microphone…" : "Ready for your response"}
+                </p>
+              </div>
             </div>
-          )}
+            {lastAnalysis?.tone && (
+              <span className="badge">
+                <Sparkles size={11} /> Tone: {lastAnalysis.tone}
+              </span>
+            )}
+          </div>
 
-          <div className="chat-messages">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {history.map((msg, i) => (
               <ChatMessage key={i} role={msg.role} content={msg.content} />
             ))}
             {streamingText && (
-              <ChatMessage role="assistant" content={streamingText} />
+              <ChatMessage role="assistant" content={streamingText} streaming />
+            )}
+            {isSending && !streamingText && (
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] px-2">
+                <Loader2 size={14} className="animate-spin text-[var(--primary)]" />
+                <span>AI interviewer is thinking…</span>
+              </div>
             )}
             {openingError && (
-              <div className="interview-inline-error" role="alert">
+              <div className="rounded-[10px] border border-[rgba(220,38,38,0.3)] bg-[var(--red-soft)] p-3.5 text-xs text-[var(--red-text)] space-y-2" role="alert">
                 <p>{openingError}</p>
                 <button
                   type="button"
@@ -1340,25 +1431,36 @@ export default function InterviewPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          <div className="chat-input-area">
-            <textarea
-              className="chat-textarea"
-              aria-label="Your interview answer"
-              placeholder={isRecording ? "Listening..." : "Type your answer..."}
-              value={userInput}
-              onChange={(e) => setUserInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendMessage();
-                }
-              }}
-              disabled={isSending}
-            />
-            <div className="input-controls">
+          <div className="border-t border-[var(--border)] bg-[var(--surface-subtle)] p-3 sm:p-4 space-y-2">
+            {isRecording && (
+              <div className="flex items-center gap-2 text-xs font-medium text-[var(--red-text)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--red)] animate-pulse" />
+                Recording voice response… Click the mic button to stop and submit.
+              </div>
+            )}
+            <div className="flex items-end gap-2.5">
+              <textarea
+                className="text-input min-h-[48px] max-h-32 resize-y py-2.5"
+                rows={2}
+                aria-label="Your interview answer"
+                placeholder={isRecording ? "Listening…" : "Type your answer (Enter to send, Shift+Enter for new line)…"}
+                value={userInput}
+                onChange={(e) => setUserInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                  }
+                }}
+                disabled={isSending}
+              />
               <button
                 type="button"
-                className={`btn-mic ${isRecording ? "recording" : ""}`}
+                className={`h-11 w-11 shrink-0 grid place-items-center rounded-[10px] border transition-colors ${
+                  isRecording
+                    ? "border-[var(--red)] bg-[var(--red)] text-white"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-heading)]"
+                }`}
                 aria-label={isRecording ? "Stop voice recording" : "Start voice recording"}
                 onClick={() =>
                   isRecording
@@ -1366,93 +1468,106 @@ export default function InterviewPage() {
                     : startRecording()
                 }
               >
-                {isRecording ? "⏹️" : "🎤"}
+                {isRecording ? <MicOff size={17} /> : <Mic size={17} />}
               </button>
               <button
                 type="button"
-                className="btn-send"
+                className="btn-primary h-11 w-auto px-4 shrink-0"
                 onClick={sendMessage}
                 disabled={isSending || !userInput.trim()}
               >
-                {isSending ? <span className="spinner-sm" /> : "Send"}
+                {isSending ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
+                <span className="hidden sm:inline">Send</span>
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
-        {(!isTechnical || isQuizMode) && <div className="panel panel-editor">
-          <CodeEditor
-            backendUrl={backendUrl}
-            lmStudioUrl={lmStudioUrl}
-            onCritique={addCritique}
-            onQuestion={(q) => addMessage("assistant", q)}
-            isTechnical={isTechnical}
-            isQuizMode={isQuizMode}
-            currentQuestion={questions[currentQuestionIdx] || ""}
-            questionText={questions[currentQuestionIdx] || ""}
-            questionNumber={currentQuestionIdx + 1}
-            currentIdx={currentQuestionIdx}
-            totalQuestions={questions.length}
-            jobRole={jobRole}
-            onSubmitResult={handleSubmitResult}
-            onNextQuestion={handleNextQuestion}
-            lastResult={questionResults[currentQuestionIdx] || null}
-            technicalPhase={technicalPhase}
-            codingRoundStarted={phase === "quiz"}
-            codeDraft={currentCodeDraft}
-            hasSavedCodeDraft={hasSavedCodeDraft}
-            onCodeChange={handleCodeChange}
-            codeLanguage={codeLanguage}
-            onLanguageChange={handleLanguageChange}
-          />
-        </div>}
-      </div>
-      {confirmEnd && (
-        <div
-          className="interview-confirm-backdrop"
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !isCompleting) setConfirmEnd(false);
-          }}
-        >
-          <section
-            className="interview-confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="finish-interview-title"
-          >
-            <p className="eyebrow">Finish interview</p>
-            <h2 id="finish-interview-title">Ready to wrap up?</h2>
-            <p>Your saved answers will be used to prepare a final evaluation report.</p>
-            {saveStatus === "failed" && (
-              <div className="form-error" role="alert">
-                <p>Your latest work hasn’t synced. Retry saving before finishing.</p>
-                <button type="button" className="btn-ghost btn-sm" onClick={() => saveDraftNow()}>
-                  Retry save
-                </button>
-              </div>
-            )}
-            <div className="interview-state-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                autoFocus
-                disabled={isCompleting}
-                onClick={() => setConfirmEnd(false)}
-              >
-                Keep working
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={isCompleting || saveStatus === "failed"}
-                onClick={confirmFinishInterview}
-              >
-                {isCompleting ? "Saving interview…" : "Finish & view report"}
-              </button>
+        {/* Right Side: Code Editor and/or Proctoring Status */}
+        <div className="flex flex-col gap-3 min-h-0">
+          {isClosedBookRoundActive && (
+            <ProctoringStatus
+              videoRef={faceDetection.videoRef}
+              status={faceDetection.status}
+              message={faceDetection.message}
+              remainingMs={faceDetection.remainingMs}
+              warningCount={combinedWarningCount}
+              micActive={true}
+              tabActive={!bannerVisible}
+              connected={isOnline}
+            />
+          )}
+
+          {showEditorPanel && (
+            <div className="flex-1 min-h-[420px] flex flex-col">
+              <CodeEditor
+                backendUrl={backendUrl}
+                lmStudioUrl={lmStudioUrl}
+                onCritique={addCritique}
+                onQuestion={(q) => addMessage("assistant", q)}
+                isTechnical={isTechnical}
+                isQuizMode={isQuizMode}
+                currentQuestion={questions[currentQuestionIdx] || ""}
+                questionText={questions[currentQuestionIdx] || ""}
+                questionNumber={currentQuestionIdx + 1}
+                currentIdx={currentQuestionIdx}
+                totalQuestions={questions.length}
+                jobRole={jobRole}
+                onSubmitResult={handleSubmitResult}
+                onNextQuestion={handleNextQuestion}
+                lastResult={questionResults[currentQuestionIdx] || null}
+                technicalPhase={technicalPhase}
+                codingRoundStarted={phase === "quiz"}
+                codeDraft={currentCodeDraft}
+                hasSavedCodeDraft={hasSavedCodeDraft}
+                onCodeChange={handleCodeChange}
+                codeLanguage={codeLanguage}
+                onLanguageChange={handleLanguageChange}
+              />
             </div>
-          </section>
+          )}
+
+          {!showEditorPanel && !isClosedBookRoundActive && (
+            <aside className="panel p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-[var(--text-heading)]">Interview guidance</h2>
+              <ul className="space-y-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+                <li>• Use the STAR method (Situation, Task, Action, Result) for behavioral questions.</li>
+                <li>• Your draft responses autosave automatically while you type.</li>
+                <li>• Click <strong>Finish Interview</strong> when ready to generate your final evaluation report.</li>
+              </ul>
+            </aside>
+          )}
         </div>
+      </div>
+
+      {isClosedBookRoundActive && (
+        <>
+          <ProctoringWarningDialog
+            warning={proctorWarningMessage}
+            warningCount={combinedWarningCount}
+            onAcknowledge={() => setProctorWarningMessage("")}
+          />
+          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
+        </>
       )}
+
+      <ConfirmationDialog
+        open={confirmEnd}
+        title="Finish interview and generate report?"
+        description="Your saved transcript and evaluations will be compiled into a final report in your Report History."
+        confirmLabel={isCompleting ? "Saving interview…" : "Finish & view report"}
+        cancelLabel="Keep working"
+        busy={isCompleting}
+        error={saveStatus === "failed" ? "Your latest work hasn’t synced. Retry saving before finishing." : ""}
+        onCancel={() => !isCompleting && setConfirmEnd(false)}
+        onConfirm={confirmFinishInterview}
+      >
+        {saveStatus === "failed" && (
+          <button type="button" className="btn-ghost btn-sm mt-2" onClick={() => saveDraftNow()}>
+            Retry save
+          </button>
+        )}
+      </ConfirmationDialog>
     </div>
   );
 }

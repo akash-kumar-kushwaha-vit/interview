@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { MotionConfig } from "motion/react";
+import { Toaster } from "sonner";
 import { InterviewProvider, useInterview } from "./store/interviewStore";
 import EntryPage from "./pages/EntryPage";
 import AuthPage from "./pages/AuthPage";
@@ -20,6 +22,12 @@ import {
   CompanySubmissionDetailPage,
   CompanySubmissionsPage,
 } from "./pages/CodingAssessmentPages";
+import { SkeletonLoader } from "./components/ui/AnimatedPrimitives";
+
+function ThemeToaster() {
+  const { theme } = useInterview();
+  return <Toaster position="top-right" richColors theme={theme} closeButton />;
+}
 
 function RequireRole({ role, children }) {
   const { backendUrl, user, setUser, logout } = useInterview();
@@ -64,14 +72,19 @@ function RequireRole({ role, children }) {
     return <Navigate to={role === "recruiter" ? "/company/login" : "/candidate/login"} replace />;
   }
   if (verifiedFor !== location.pathname || verifiedToken !== token) {
-    return <main className="workspace-loading" role="status">Checking your sign-in…</main>;
+    return (
+      <main className="min-h-screen bg-[var(--bg)] p-6 sm:p-10 max-w-4xl mx-auto" role="status">
+        <p className="text-sm text-[var(--text-secondary)] mb-4">Checking your sign-in…</p>
+        <SkeletonLoader rows={3} />
+      </main>
+    );
   }
   if (verificationError) {
     return (
-      <main className="workspace-loading">
-        <section className="interview-state-card" role="alert">
-          <h1>Can’t verify your sign-in</h1>
-          <p>{verificationError}</p>
+      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
+        <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 shadow-[var(--shadow-card)]" role="alert">
+          <h1 className="text-xl font-bold text-[var(--text-heading)]">Can’t verify your sign-in</h1>
+          <p className="text-sm text-[var(--text-secondary)]">{verificationError}</p>
           <button type="button" className="btn-primary" onClick={() => setRetryCount((count) => count + 1)}>
             Retry
           </button>
@@ -90,25 +103,28 @@ function RequireRole({ role, children }) {
 
 export default function App() {
   return (
-    <InterviewProvider>
-      <Routes>
-        <Route path="/" element={<EntryPage />} />
-        <Route path="/candidate/login" element={<AuthPage workspace="candidate" />} />
-        <Route path="/company/login" element={<AuthPage workspace="company" />} />
-        <Route path="/candidate" element={<RequireRole role="candidate"><CandidateDashboard /></RequireRole>} />
-        <Route path="/candidate/reports" element={<RequireRole role="candidate"><ReportHistoryPage /></RequireRole>} />
-        <Route path="/reports" element={<Navigate to="/candidate/reports" replace />} />
-        <Route path="/candidate/assignments/:assignmentId" element={<RequireRole role="candidate"><CandidateCodingWorkspace /></RequireRole>} />
-        <Route path="/company" element={<RequireRole role="recruiter"><CompanyDashboard /></RequireRole>} />
-        <Route path="/company/assessments/:assessmentId" element={<RequireRole role="recruiter"><AssessmentBuilderPage /></RequireRole>} />
-        <Route path="/company/submissions" element={<RequireRole role="recruiter"><CompanySubmissionsPage /></RequireRole>} />
-        <Route path="/company/submissions/:assignmentId" element={<RequireRole role="recruiter"><CompanySubmissionDetailPage /></RequireRole>} />
-        <Route path="/company/setup" element={<RequireRole role="candidate"><CompanySetupPage /></RequireRole>} />
-        <Route path="/practice" element={<LandingPage />} />
-        <Route path="/interview" element={<InterviewPage />} />
-        <Route path="/report" element={<ReportPage />} />
-        <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
-    </InterviewProvider>
+    <MotionConfig reducedMotion="user">
+      <InterviewProvider>
+        <ThemeToaster />
+        <Routes>
+          <Route path="/" element={<EntryPage />} />
+          <Route path="/candidate/login" element={<AuthPage workspace="candidate" />} />
+          <Route path="/company/login" element={<AuthPage workspace="company" />} />
+          <Route path="/candidate" element={<RequireRole role="candidate"><CandidateDashboard /></RequireRole>} />
+          <Route path="/candidate/reports" element={<RequireRole role="candidate"><ReportHistoryPage /></RequireRole>} />
+          <Route path="/reports" element={<Navigate to="/candidate/reports" replace />} />
+          <Route path="/candidate/assignments/:assignmentId" element={<RequireRole role="candidate"><CandidateCodingWorkspace /></RequireRole>} />
+          <Route path="/company" element={<RequireRole role="recruiter"><CompanyDashboard /></RequireRole>} />
+          <Route path="/company/assessments/:assessmentId" element={<RequireRole role="recruiter"><AssessmentBuilderPage /></RequireRole>} />
+          <Route path="/company/submissions" element={<RequireRole role="recruiter"><CompanySubmissionsPage /></RequireRole>} />
+          <Route path="/company/submissions/:assignmentId" element={<RequireRole role="recruiter"><CompanySubmissionDetailPage /></RequireRole>} />
+          <Route path="/company/setup" element={<RequireRole role="candidate"><CompanySetupPage /></RequireRole>} />
+          <Route path="/practice" element={<LandingPage />} />
+          <Route path="/interview" element={<InterviewPage />} />
+          <Route path="/report" element={<ReportPage />} />
+          <Route path="*" element={<Navigate to="/" />} />
+        </Routes>
+      </InterviewProvider>
+    </MotionConfig>
   );
 }

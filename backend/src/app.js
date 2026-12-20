@@ -1232,11 +1232,19 @@ function normalizeOutput(value) {
 async function executeCode(code, stdin, language = "python", timeoutMs = 3000) {
   const runnerUrl = process.env.RUNNER_URL;
   if (!runnerUrl) throw httpError(503, { status: "runner_unavailable", message: "RUNNER_URL is not configured." });
-  const response = await fetch(`${runnerUrl.replace(/\/$/, "")}/execute`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": process.env.RUNNER_API_KEY || "" },
-    body: JSON.stringify({ language, code, stdin, timeout_ms: timeoutMs }),
-  });
+  let response;
+  try {
+    response = await fetch(`${runnerUrl.replace(/\/$/, "")}/execute`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": process.env.RUNNER_API_KEY || "" },
+      body: JSON.stringify({ language, code, stdin, timeout_ms: timeoutMs }),
+    });
+  } catch {
+    throw httpError(503, {
+      status: "runner_unavailable",
+      message: "The sandboxed code runner is unreachable. Start the runner service and try again.",
+    });
+  }
   if (!response.ok) {
     const text = await response.text();
     throw httpError(503, { status: "runner_unavailable", message: text || "Code runner is unavailable." });

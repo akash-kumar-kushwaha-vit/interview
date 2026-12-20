@@ -3,27 +3,56 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 const InterviewContext = createContext(null);
 
 export const InterviewProvider = ({ children }) => {
-  const [theme, setTheme] = useState(() => {
+  const [themePreference, setThemePreference] = useState(() => {
     try {
       const saved = localStorage.getItem("intelliview_theme");
-      return saved === "light" ? "light" : "dark";
+      return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
     } catch {
-      return "dark";
+      return "system";
     }
   });
+
+  const [systemTheme, setSystemTheme] = useState(() => (
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark"
+  ));
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return undefined;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setSystemTheme(media.matches ? "light" : "dark");
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  const theme = themePreference === "system" ? systemTheme : themePreference;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "light" ? "#F8FAFC" : "#09090B");
     try {
-      localStorage.setItem("intelliview_theme", theme);
+      localStorage.setItem("intelliview_theme", themePreference);
     } catch {
       // Ignore storage quota errors
     }
-  }, [theme]);
+  }, [theme, themePreference]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+    setThemePreference((prev) => {
+      if (prev === "light") return "dark";
+      if (prev === "dark") return "system";
+      return "light";
+    });
+  }, []);
+
+  const setTheme = useCallback((nextTheme) => {
+    if (nextTheme === "light" || nextTheme === "dark" || nextTheme === "system") {
+      setThemePreference(nextTheme);
+    }
   }, []);
   const [interviewType, setInterviewType] = useState("hr");
   const [currentQuestionId, setCurrentQuestionId] = useState("hr_1");
@@ -151,6 +180,7 @@ export const InterviewProvider = ({ children }) => {
         activeSessionId,
         setActiveSessionId,
         theme,
+        themePreference,
         setTheme,
         toggleTheme,
         reset,
