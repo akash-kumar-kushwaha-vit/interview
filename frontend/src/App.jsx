@@ -53,6 +53,7 @@ import {
   AdminInterviewsPage,
   AdminNotificationsPage,
   AdminProctoringPage,
+  AdminReportsPage,
   AdminProfilePage,
   AdminQuestionsPage,
   AdminSecurityPage,
@@ -141,6 +142,7 @@ export default function App() {
           <Route path="/admin/interviews" element={<AdminRoute><AdminInterviewsPage /></AdminRoute>} />
           <Route path="/admin/questions" element={<AdminRoute><AdminQuestionsPage /></AdminRoute>} />
           <Route path="/admin/submissions" element={<AdminRoute><AdminSubmissionsPage /></AdminRoute>} />
+          <Route path="/admin/reports" element={<AdminRoute><AdminReportsPage /></AdminRoute>} />
           <Route path="/admin/proctoring" element={<AdminRoute><AdminProctoringPage /></AdminRoute>} />
           <Route path="/admin/violations" element={<AdminRoute><AdminProctoringPage violationsOnly /></AdminRoute>} />
           <Route path="/admin/activity" element={<AdminRoute><AdminAuditLogsPage /></AdminRoute>} />

@@ -132,6 +132,25 @@ export function AdminSubmissionsPage() {
   );
 }
 
+export function AdminReportsPage() {
+  return (
+    <AdminResourceTablePage
+      title="Final Reports"
+      description="Completed candidate interview reports with available scores and recommendations."
+      endpoint="/api/admin/reports"
+      searchFields={["candidate_email", "job_role", "recommendation"]}
+      columns={[
+        { key: "candidate_email", label: "Candidate", sortable: true },
+        { key: "job_role", label: "Role", sortable: true },
+        { key: "interview_type", label: "Track", render: (r) => r.interview_type.toUpperCase() },
+        { key: "overall_score", label: "Score", render: (r) => (r.overall_score != null ? `${r.overall_score}%` : "—") },
+        { key: "recommendation", label: "Recommendation" },
+        { key: "completed_at", label: "Completed", render: (r) => new Date(r.completed_at * 1000).toLocaleString() },
+      ]}
+    />
+  );
+}
+
 export function AdminProctoringPage({ violationsOnly = false }) {
   return (
     <AdminResourceTablePage
@@ -295,7 +314,6 @@ export function AdminSettingsPage() {
   const [settings, setSettings] = useState({
     support_email: "support@intelliview.pro",
     maintenance_notice: "",
-    max_proctoring_warnings: 5,
   });
   const [saving, setSaving] = useState(false);
 

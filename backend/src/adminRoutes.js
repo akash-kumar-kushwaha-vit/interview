@@ -34,7 +34,7 @@ function resolveDateRange(query = {}) {
 }
 
 async function buildDailySeries(db, collectionName, timestampField, since, until, extraFilter = {}) {
-  const spanDays = Math.max(1, Math.min(30, Math.ceil((until - since) / 86400)));
+  const spanDays = Math.max(1, Math.min(90, Math.ceil((until - since) / 86400)));
   const buckets = new Map();
   for (let i = spanDays - 1; i >= 0; i -= 1) {
     const d = new Date((until - i * 86400) * 1000);
@@ -692,6 +692,55 @@ export function registerAdminRoutes(app) {
     res.json(enriched);
   });
 
+  app.get("/api/admin/reports", requireAdmin, async (req, res) => {
+    const db = await getDb();
+    const rows = await db.collection("interview_sessions")
+      .find({ status: "completed", report_summary_json: { $ne: null } })
+      .sort({ completed_at: -1, created_at: -1 })
+      .limit(200)
+      .toArray();
+    res.json(rows.map((row) => {
+      let report = {};
+      try { report = JSON.parse(row.report_summary_json || "{}"); } catch { report = {}; }
+      return {
+        id: row.id,
+        candidate_email: row.candidate_email,
+        interview_type: row.interview_type || "hr",
+        job_role: row.job_role || "Interview",
+        status: row.status,
+        overall_score: report.overall_score ?? null,
+        recommendation: report.recommendation || report.executive_summary?.final_recommendation || "Completed",
+        tab_warning_count: Number(row.tab_warning_count || 0),
+        completed_at: row.completed_at || row.updated_at || row.created_at,
+        created_at: row.created_at,
+      };
+    }));
+  });
+
+  app.patch("/api/admin/assessments/:id/archive", requireAdmin, async (req, res) => {
+    const reason = String(req.body?.reason || "").trim();
+    if (reason.length < 5) throw httpError(422, "Provide an archival reason (at least 5 characters).");
+    const db = await getDb();
+    const assessment = await db.collection("assessments").findOne({ id: req.params.id });
+    if (!assessment) throw httpError(404, "Assessment not found.");
+    if (assessment.status === "archived") throw httpError(409, "Assessment is already archived.");
+    const now = Math.floor(Date.now() / 1000);
+    await db.collection("assessments").updateOne(
+      { id: assessment.id },
+      { $set: { status: "archived", archived_reason: reason.slice(0, 500), archived_at: now, archived_by: req.user.email, updated_at: now } },
+    );
+    await recordAuditLog(db, {
+      admin: req.user,
+      action: "ASSESSMENT_ARCHIVED",
+      targetType: "assessment",
+      targetId: assessment.id,
+      previousStatus: assessment.status,
+      newStatus: "archived",
+      reason,
+    });
+    res.json({ status: "archived", assessment_id: assessment.id });
+  });
+
   app.get("/api/admin/proctoring", requireAdmin, async (req, res) => {
     const db = await getDb();
     const rows = await db.collection("proctoring_events").find().sort({ created_at: -1 }).limit(150).toArray();
@@ -753,7 +802,7 @@ export function registerAdminRoutes(app) {
   });
 
   app.put("/api/admin/settings", requireAdmin, async (req, res) => {
-    const allowedKeys = ["company_auto_notification", "maintenance_notice", "support_email", "max_proctoring_warnings"];
+    const allowedKeys = ["company_auto_notification", "maintenance_notice", "support_email"];
     const db = await getDb();
     const now = Math.floor(Date.now() / 1000);
     for (const key of allowedKeys) {

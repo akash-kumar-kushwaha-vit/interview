@@ -1586,7 +1586,15 @@ app.post("/api/workspaces/assignments/:assignmentId/proctoring-events", candidat
 
   const events = await db.collection("proctoring_events").find({ assignment_id: assignment.id }).toArray();
   const warningCount = events.reduce((sum, ev) => sum + Number(ev.contributes_warning || 0), 0);
-  res.json({ assignment_id: assignment.id, warning_count: warningCount, recorded: inserted, duplicate: !inserted });
+  let cancelled = false;
+  if (warningCount > 8) {
+    await db.collection("assignments").updateOne(
+      { id: assignment.id, candidate_email: req.user.email },
+      { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+    );
+    cancelled = true;
+  }
+  res.json({ assignment_id: assignment.id, warning_count: warningCount, cancelled, recorded: inserted, duplicate: !inserted });
 });
 
 app.get("/api/workspaces/assignments/:assignmentId/proctoring-events", candidateOnly, async (req, res) => {

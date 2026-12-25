@@ -564,9 +564,17 @@ export function registerInterviewRoutes(app, deps) {
     }
 
     const updated = await db.collection("interview_sessions").findOne({ id: row.id }, { projection: { tab_warning_count: 1 } });
+    const warningCount = Number(updated?.tab_warning_count || 0);
+    if (warningCount > 8) {
+      await db.collection("interview_sessions").updateOne(
+        { id: row.id, candidate_email: req.user.email },
+        { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+      );
+    }
     res.json({
       session_id: row.id,
-      warning_count: Number(updated?.tab_warning_count || 0),
+      warning_count: warningCount,
+      cancelled: warningCount > 8,
       recorded: inserted,
       duplicate: !inserted,
     });
@@ -642,9 +650,17 @@ export function registerInterviewRoutes(app, deps) {
     }
 
     const updated = await db.collection("interview_sessions").findOne({ id: row.id }, { projection: { tab_warning_count: 1 } });
+    const warningCount = Number(updated?.tab_warning_count || 0);
+    if (warningCount > 8) {
+      await db.collection("interview_sessions").updateOne(
+        { id: row.id, candidate_email: req.user.email },
+        { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+      );
+    }
     res.json({
       session_id: row.id,
-      warning_count: Number(updated?.tab_warning_count || 0),
+      warning_count: warningCount,
+      cancelled: warningCount > 8,
       recorded: inserted,
       duplicate: !inserted,
     });

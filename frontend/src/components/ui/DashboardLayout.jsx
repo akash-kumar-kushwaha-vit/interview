@@ -106,6 +106,7 @@ const ADMIN_SECTIONS = [
       { to: "/admin/interviews", label: "Interview Sessions", icon: Mic },
       { to: "/admin/questions", label: "Question Management", icon: ListChecks },
       { to: "/admin/submissions", label: "Coding Submissions", icon: Code2 },
+      { to: "/admin/reports", label: "Final Reports", icon: FileText },
     ],
   },
   {
