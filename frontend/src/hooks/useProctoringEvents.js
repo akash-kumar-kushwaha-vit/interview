@@ -6,14 +6,16 @@ export function useProctoringEvents({
   sessionId,
   assignmentId,
   backendUrl,
-  accessToken,
+  isAuthenticated = false,
+  accessToken = "",
   initialWarningCount = 0,
 }) {
   const [warningCount, setWarningCount] = useState(initialWarningCount);
   const [failedEvent, setFailedEvent] = useState(null);
   const inFlightRef = useRef(new Set());
-  const contextRef = useRef({ sessionId, assignmentId, backendUrl, accessToken });
-  contextRef.current = { sessionId, assignmentId, backendUrl, accessToken };
+  const authReady = Boolean(isAuthenticated || accessToken);
+  const contextRef = useRef({ sessionId, assignmentId, backendUrl, accessToken, authReady });
+  contextRef.current = { sessionId, assignmentId, backendUrl, accessToken, authReady };
 
   const persistEvent = useCallback(async ({
     eventId,
@@ -25,7 +27,7 @@ export function useProctoringEvents({
     eventStatus = "confirmed",
   }) => {
     const context = contextRef.current;
-    if (!active || (!context.sessionId && !context.assignmentId) || !context.accessToken) return null;
+    if (!active || (!context.sessionId && !context.assignmentId) || !context.authReady) return null;
     if (inFlightRef.current.has(eventId)) return null;
     inFlightRef.current.add(eventId);
 
@@ -44,7 +46,10 @@ export function useProctoringEvents({
           contributes_warning: contributesWarning,
           event_status: eventStatus,
         },
-        { headers: { Authorization: `Bearer ${context.accessToken}` } },
+        {
+          withCredentials: true,
+          ...(context.accessToken ? { headers: { Authorization: `Bearer ${context.accessToken}` } } : {}),
+        },
       );
       setWarningCount(Number(response.data.warning_count || 0));
       setFailedEvent((previous) => (previous?.eventId === eventId ? null : previous));

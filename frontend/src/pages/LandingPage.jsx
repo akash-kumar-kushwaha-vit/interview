@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { useInterview } from "../store/interviewStore";
 import ResumePreview from "../components/ResumePreview";
 import ThemeToggle from "../components/ThemeToggle";
+import { CandidateLayout } from "../components/layouts/PortalLayouts";
 import { AnimatedButton, AnimatedCard, AnimatedPage, StatusBadge } from "../components/ui/AnimatedPrimitives";
 import { MOTION_EASE, MOTION_SPRING } from "../utils/motion";
 
@@ -41,7 +42,7 @@ const WIZARD_STEPS = [
   { id: 3, title: "Review & Start" },
 ];
 
-export default function LandingPage() {
+export default function LandingPage({ embedded = false }) {
   const navigate = useNavigate();
   const {
     interviewType,
@@ -75,14 +76,13 @@ export default function LandingPage() {
   const [deviceCheck, setDeviceCheck] = useState({ mic: null, camera: null, testing: false });
 
   const loadHistory = useCallback(async () => {
-    if (!user?.access_token) return;
+    if (!user?.email) return;
     setLoadingHistory(true);
     setHistoryError("");
     try {
-      const headers = { Authorization: `Bearer ${user.access_token}` };
       const [reportsRes, sessionsRes] = await Promise.all([
-        axios.get(`${backendUrl}/api/interview/reports`, { headers }),
-        axios.get(`${backendUrl}/api/interview/sessions`, { headers }),
+        axios.get(`${backendUrl}/api/interview/reports`, { withCredentials: true }),
+        axios.get(`${backendUrl}/api/interview/sessions`, { withCredentials: true }),
       ]);
       setHistoryList(Array.isArray(reportsRes.data) ? reportsRes.data : []);
       setActiveSessions(Array.isArray(sessionsRes.data) ? sessionsRes.data : []);
@@ -94,16 +94,16 @@ export default function LandingPage() {
     } finally {
       setLoadingHistory(false);
     }
-  }, [backendUrl, user?.access_token]);
+  }, [backendUrl, user?.email]);
 
   useEffect(() => {
-    if (user?.access_token) {
+    if (user?.email) {
       loadHistory();
     } else {
       setHistoryList([]);
       setActiveSessions([]);
     }
-  }, [user?.access_token, loadHistory]);
+  }, [user?.email, loadHistory]);
 
   const uploadSelectedFile = async (selectedFile) => {
     if (!selectedFile) return;
@@ -112,7 +112,7 @@ export default function LandingPage() {
     setFile(selectedFile);
     setIsUploading(true);
 
-    if (!user?.access_token) {
+    if (!user?.email) {
       setResumeError("Sign in to securely save resume context to your account.");
       setFile(null);
       setIsUploading(false);
@@ -126,8 +126,8 @@ export default function LandingPage() {
       const res = await axios.post(`${backendUrl}/upload-resume`, formData, {
         headers: {
           "Content-Type": "multipart/form-data",
-          Authorization: `Bearer ${user.access_token}`,
         },
+        withCredentials: true,
       });
 
       if (res.data.status === "success") {
@@ -188,7 +188,7 @@ export default function LandingPage() {
     reset();
     setStarting(true);
 
-    if (user?.access_token) {
+    if (user?.email) {
       try {
         const params = new URLSearchParams(window.location.search);
         const assignmentId = params.get("assignment") || undefined;
@@ -200,7 +200,7 @@ export default function LandingPage() {
             is_closed_book: Boolean(isClosedBook),
             assignment_id: assignmentId,
           },
-          { headers: { Authorization: `Bearer ${user.access_token}` } },
+          { withCredentials: true },
         );
         const createdId = res.data.id;
         setActiveSessionId(createdId);
@@ -226,42 +226,9 @@ export default function LandingPage() {
     setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
   };
 
-  return (
-    <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link to="/" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
-            <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] border border-[rgba(99,102,241,0.3)] text-xs font-bold text-[var(--accent-text)]">
-              IV
-            </span>
-            <span className="text-[15px] font-bold tracking-tight">IntelliView Pro</span>
-          </Link>
-
-          <div className="flex items-center gap-2 sm:gap-2.5">
-            <ThemeToggle compact />
-            {user?.role === "candidate" && (
-              <>
-                <Link className="btn-ghost btn-sm" to="/candidate">
-                  <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
-                </Link>
-                <Link className="btn-ghost btn-sm" to="/candidate/reports">
-                  <History size={14} /> <span className="hidden sm:inline">Reports</span>
-                </Link>
-              </>
-            )}
-            {user ? (
-              <button type="button" className="btn-ghost btn-sm" onClick={logout}>
-                Sign Out
-              </button>
-            ) : (
-              <Link className="btn-primary btn-sm" to="/candidate/login">Sign In</Link>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8">
+  const body = (
+    <>
+      <main className={embedded ? "space-y-6" : "mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8"}>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Setup Wizard */}
           <section className="lg:col-span-7 space-y-6">
@@ -451,7 +418,7 @@ export default function LandingPage() {
                         hidden
                         accept=".pdf,.docx,.txt"
                         onChange={(e) => uploadSelectedFile(e.target.files?.[0])}
-                        disabled={isUploading || !user?.access_token}
+                        disabled={isUploading || !user?.email}
                       />
                       <label htmlFor="resume-input" className="cursor-pointer flex flex-col items-center gap-2">
                         <UploadCloud size={26} className="text-[var(--accent-text)]" aria-hidden="true" />
@@ -463,7 +430,7 @@ export default function LandingPage() {
                           <span className="text-sm font-semibold text-[var(--green-text)]">
                             {file.name} · Context indexed
                           </span>
-                        ) : !user?.access_token ? (
+                        ) : !user?.email ? (
                           <span className="text-sm text-[var(--text-secondary)]">
                             Sign in to securely attach a resume to your account
                           </span>
@@ -611,7 +578,7 @@ export default function LandingPage() {
                       </div>
                     </dl>
 
-                    {!user?.access_token && (
+                    {!user?.email && (
                       <p className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
                         Tip: Sign in before starting if you want autosaved session recovery and saved Report History.
                       </p>
@@ -748,6 +715,51 @@ export default function LandingPage() {
           setExtractedText("");
         }}
       />
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <CandidateLayout breadcrumbs={[{ label: "AI Mock Interview" }]}>
+        {body}
+      </CandidateLayout>
+    );
+  }
+
+  return (
+    <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col">
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link to="/candidate/dashboard" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
+            <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] border border-[rgba(99,102,241,0.3)] text-xs font-bold text-[var(--accent-text)]">
+              IV
+            </span>
+            <span className="text-[15px] font-bold tracking-tight">IntelliView Pro</span>
+          </Link>
+
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <ThemeToggle compact />
+            {user?.role === "candidate" && (
+              <>
+                <Link className="btn-ghost btn-sm" to="/candidate/dashboard">
+                  <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
+                </Link>
+                <Link className="btn-ghost btn-sm" to="/candidate/reports">
+                  <History size={14} /> <span className="hidden sm:inline">Reports</span>
+                </Link>
+              </>
+            )}
+            {user ? (
+              <button type="button" className="btn-ghost btn-sm" onClick={() => logout()}>
+                Sign Out
+              </button>
+            ) : (
+              <Link className="btn-primary btn-sm" to="/candidate/login">Sign In</Link>
+            )}
+          </div>
+        </div>
+      </header>
+      {body}
     </AnimatedPage>
   );
 }

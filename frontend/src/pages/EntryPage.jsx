@@ -16,6 +16,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useInterview } from "../store/interviewStore";
+import { getHomeRouteForUser } from "../utils/portalRouting";
 import ThemeToggle from "../components/ThemeToggle";
 import { AnimatedPage, AnimatedCard, StaggerContainer, StatusBadge } from "../components/ui/AnimatedPrimitives";
 import { AnimatedProgressBar, AnimatedScoreRing } from "../components/ui/AnalyticsCharts";
@@ -49,16 +50,16 @@ const FEATURES = [
   },
   {
     icon: Layers,
-    title: "Company Assessment Builder",
-    description: "Configure multi-round hiring pipelines, coding test cases, round weights, and recruiter submission reviews.",
+    title: "Verified Company Hiring",
+    description: "Dedicated company portals with administrator verification, multi-round assessment builders, and submission reviews.",
   },
 ];
 
 const WORKFLOW_STEPS = [
   {
     step: "01",
-    title: "Configure role or assessment",
-    detail: "Candidates pick an HR or technical round and upload a resume; recruiters build multi-round assessments.",
+    title: "Choose your dedicated portal",
+    detail: "Candidates register on the Candidate portal; organizations register and undergo administrator verification.",
   },
   {
     step: "02",
@@ -68,26 +69,26 @@ const WORKFLOW_STEPS = [
   {
     step: "03",
     title: "Review verified final reports",
-    detail: "Completed evaluations appear in Report History and company submission dashboards with deterministic test grading.",
+    detail: "Completed evaluations appear in Candidate Report History and approved Company submission dashboards.",
   },
 ];
 
 const FAQS = [
   {
+    q: "Can a candidate account switch into a company workspace?",
+    a: "No. Candidate, Company, and Admin accounts are strictly isolated at authentication, routing, and API layers.",
+  },
+  {
     q: "What happens if my browser refreshes during an interview?",
-    a: "Authenticated interview sessions autosave your latest answers, code drafts, question index, and phase to the backend so you can resume without losing progress.",
+    a: "Authenticated candidate sessions autosave your latest answers, code drafts, question index, and phase to the backend so you can resume seamlessly.",
   },
   {
     q: "Are unfinished sessions shown in Report History?",
     a: "No. Report History displays only completed final evaluation reports. Active sessions remain separate under Resume Interview.",
   },
   {
-    q: "How is candidate coding evaluated securely?",
-    a: "Assessment code runs in an isolated container runner without network access, never inside the main application server process.",
-  },
-  {
-    q: "How do companies and candidates stay separated?",
-    a: "Role-based authorization is enforced on the backend for every workspace, assessment, session, and submission endpoint.",
+    q: "How are new companies verified before hiring?",
+    a: "Every newly registered company begins with a Pending verification status and is reviewed by platform administrators before dashboard access is granted.",
   },
 ];
 
@@ -96,11 +97,10 @@ export default function EntryPage() {
   const [previewTab, setPreviewTab] = useState("coding");
   const [openFaq, setOpenFaq] = useState(0);
 
-  const dashboardHref = user?.role === "recruiter" ? "/company" : "/candidate";
+  const dashboardHref = user?.email ? getHomeRouteForUser(user) : "/";
 
   return (
     <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)] relative overflow-x-hidden">
-      {/* Subtle decorative backdrop */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 h-[480px] opacity-60 dark:opacity-35"
         style={{
@@ -109,7 +109,7 @@ export default function EntryPage() {
         aria-hidden="true"
       />
 
-      {/* Sticky SaaS Navbar */}
+      {/* Sticky Public Navbar — strictly Candidate & Company portals only (never Admin link) */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <Link to="/" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
@@ -120,24 +120,27 @@ export default function EntryPage() {
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[var(--text-secondary)]" aria-label="Landing navigation">
-            <a href="#features" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">Features</a>
+            <Link to="/features" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">Features</Link>
             <a href="#how-it-works" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">How It Works</a>
-            <a href="#workspaces" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">For Candidates</a>
-            <a href="#workspaces" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">For Companies</a>
+            <Link to="/about" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">About</Link>
+            <Link to="/contact" className="hover:text-[var(--text-heading)] no-underline text-inherit transition-colors">Contact</Link>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <ThemeToggle compact />
-            {user?.access_token ? (
+            {user?.email ? (
               <Link className="btn-primary btn-sm" to={dashboardHref}>
-                Open Workspace <ArrowRight size={14} />
+                Open Portal <ArrowRight size={14} />
               </Link>
             ) : (
               <>
                 <Link className="btn-ghost btn-sm hidden sm:inline-flex" to="/candidate/login">
-                  Sign In
+                  Candidate Login
                 </Link>
-                <Link className="btn-primary btn-sm" to="/practice">
+                <Link className="btn-ghost btn-sm hidden sm:inline-flex" to="/company/login">
+                  Company Login
+                </Link>
+                <Link className="btn-primary btn-sm" to="/candidate/register">
                   Get Started
                 </Link>
               </>
@@ -164,16 +167,20 @@ export default function EntryPage() {
           </h1>
 
           <p className="mt-4 text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
-            Practice technical interviews, assess coding skills, and make informed hiring decisions with AI-powered evaluations.
+            Practice technical interviews, assess coding skills, and make informed hiring decisions with strict role-isolated portals.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <Link className="btn-primary px-6 py-2.5 text-sm w-auto" to="/practice">
-              Start Practicing <ArrowRight size={15} />
+            <Link className="btn-primary px-6 py-2.5 text-sm w-auto" to="/candidate/register">
+              Candidate Registration <ArrowRight size={15} />
             </Link>
-            <Link className="btn-ghost px-6 py-2.5 text-sm" to="/company/login">
-              Hire Talent
+            <Link className="btn-ghost px-6 py-2.5 text-sm" to="/company/register">
+              Company Registration
             </Link>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-5 text-xs text-[var(--text-muted)]">
+            <Link className="hover:text-[var(--text-heading)] underline" to="/candidate/login">Already a candidate? Candidate Login</Link>
+            <Link className="hover:text-[var(--text-heading)] underline" to="/company/login">Hiring organization? Company Login</Link>
           </div>
         </Motion.div>
 
@@ -230,29 +237,28 @@ export default function EntryPage() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className="lg:col-span-5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[var(--accent-text)]">Question 1</span>
-                    <StatusBadge status="published" label="Sample + Hidden Cases" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">Problem 1 · Python 3</span>
+                    <StatusBadge status="approved" label="Verified Cases" />
                   </div>
-                  <h3 className="text-base font-semibold text-[var(--text-heading)]">Two Sum Index Lookup</h3>
+                  <h3 className="text-base font-semibold text-[var(--text-heading)]">Two Sum Index Pair</h3>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                    Given an array of integers and a target value, return the indices of the two numbers that sum to target.
+                    Given an integer array and target value, output indices of the two entries whose sum equals target.
                   </p>
-                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs text-[var(--text)]">
-                    <div className="text-[var(--text-muted)] mb-1">Sample Input</div>
-                    <div>nums = [2, 7, 11, 15], target = 9</div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--code-bg)] p-3 font-mono text-xs text-[var(--code-text)]">
+                    <div>Input: nums = [2, 7, 11, 15], target = 9</div>
+                    <div className="mt-1 text-emerald-400">Output: 0 1</div>
                   </div>
                 </div>
-                <div className="lg:col-span-7 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--code-bg)] p-4 text-[var(--code-text)] font-mono text-xs space-y-3">
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[11px] text-zinc-400">
-                    <span>solution.py · Python 3</span>
-                    <span className="text-emerald-400">Autosaved</span>
+                <div className="lg:col-span-7 rounded-[var(--radius)] border border-[var(--border)] bg-[#0f172a] text-slate-100 p-4 font-mono text-xs space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[11px] text-slate-400">
+                    <span>solution.py</span>
+                    <span>Sandboxed Runner · Sample + Hidden Cases</span>
                   </div>
-                  <pre className="overflow-x-auto leading-6 text-zinc-200">{`def two_sum(nums, target):
+                  <pre className="overflow-x-auto leading-relaxed text-indigo-200">{`def two_sum(nums, target):
     seen = {}
     for idx, val in enumerate(nums):
-        complement = target - val
-        if complement in seen:
-            return [seen[complement], idx]
+        if target - val in seen:
+            return [seen[target - val], idx]
         seen[val] = idx`}</pre>
                   <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-[11px]">
                     <span className="text-emerald-400 inline-flex items-center gap-1.5">
@@ -348,17 +354,17 @@ export default function EntryPage() {
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
                 <UserCheck size={15} /> For Candidates
               </div>
-              <h2 className="mt-3 text-xl font-bold text-[var(--text-heading)]">Take assessments &amp; practice AI interviews</h2>
+              <h2 className="mt-3 text-xl font-bold text-[var(--text-heading)]">Practice, resume safely, and review reports</h2>
               <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-                Sign in to view company-assigned assessments, run resume-personalized mock interviews, resume saved drafts, and review completed reports.
+                Upload your resume, run adaptive HR or technical rounds, take assigned company coding assessments, and track completed reports separately from unfinished sessions.
               </p>
             </div>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link className="btn-primary w-auto" to="/candidate/login">
-                Candidate Sign In <ArrowRight size={15} />
+                Candidate Login <ArrowRight size={15} />
               </Link>
-              <Link className="btn-ghost" to="/practice">
-                Open Setup Wizard
+              <Link className="btn-ghost" to="/candidate/register">
+                Candidate Register
               </Link>
             </div>
           </AnimatedCard>
@@ -366,19 +372,19 @@ export default function EntryPage() {
           <AnimatedCard interactive className="p-6 sm:p-7 flex flex-col justify-between">
             <div>
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-                <Briefcase size={15} /> For Companies &amp; Recruiters
+                <Briefcase size={15} /> For Companies &amp; Organizations
               </div>
-              <h2 className="mt-3 text-xl font-bold text-[var(--text-heading)]">Create assessments &amp; review submissions</h2>
+              <h2 className="mt-3 text-xl font-bold text-[var(--text-heading)]">Verified company hiring workspaces</h2>
               <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-                Build multi-round HR, technical, and coding assessments, validate reference solutions against test cases, invite teammates, and review candidate reports.
+                Register your organization for admin verification, build multi-round HR, technical, and coding assessments, and evaluate candidate submissions in isolation.
               </p>
             </div>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link className="btn-primary w-auto" to="/company/login">
-                Company Sign In <ArrowRight size={15} />
+                Company Login <ArrowRight size={15} />
               </Link>
-              <Link className="btn-ghost" to="/company/setup">
-                Create Workspace
+              <Link className="btn-ghost" to="/company/register">
+                Company Register
               </Link>
             </div>
           </AnimatedCard>
@@ -393,40 +399,41 @@ export default function EntryPage() {
             End-to-end interview workflow
           </h2>
         </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {WORKFLOW_STEPS.map((item) => (
-            <div key={item.step} className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-6">
-              <span className="font-mono text-xs font-bold text-[var(--accent-text)]">{item.step}</span>
+            <AnimatedCard key={item.step} className="p-6">
+              <span className="font-mono text-xs font-semibold text-[var(--accent-text)]">{item.step}</span>
               <h3 className="mt-2 text-base font-semibold text-[var(--text-heading)]">{item.title}</h3>
               <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">{item.detail}</p>
-            </div>
+            </AnimatedCard>
           ))}
         </div>
       </section>
 
       {/* FAQ */}
-      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-14 border-t border-[var(--border)]">
+      <section className="mx-auto max-w-3xl px-4 sm:px-6 py-14 border-t border-[var(--border)]">
         <h2 className="text-2xl font-bold tracking-tight text-[var(--text-heading)] text-center mb-8">
           Frequently asked questions
         </h2>
-        <div className="space-y-3">
-          {FAQS.map((item, index) => {
-            const isOpen = openFaq === index;
+        <div className="space-y-2.5">
+          {FAQS.map((item, idx) => {
+            const open = openFaq === idx;
             return (
               <div key={item.q} className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => setOpenFaq(isOpen ? -1 : index)}
-                  aria-expanded={isOpen}
-                  className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold text-[var(--text-heading)] hover:bg-[var(--surface-hover)]"
+                  onClick={() => setOpenFaq(open ? -1 : idx)}
+                  aria-expanded={open}
+                  className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left text-sm font-semibold text-[var(--text-heading)] hover:bg-[var(--surface-hover)] transition-colors"
                 >
                   <span>{item.q}</span>
-                  <ChevronDown size={16} className={`shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                  <ChevronDown size={16} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
                 </button>
-                {isOpen && (
-                  <div className="px-5 pb-4 text-sm text-[var(--text-secondary)] leading-relaxed border-t border-[var(--border-subtle)] pt-3">
+                {open && (
+                  <p className="px-5 pb-4 text-sm text-[var(--text-secondary)] leading-relaxed border-t border-[var(--border-subtle)] pt-3">
                     {item.a}
-                  </div>
+                  </p>
                 )}
               </div>
             );
@@ -434,17 +441,17 @@ export default function EntryPage() {
         </div>
       </section>
 
-      {/* Footer */}
       <footer className="border-t border-[var(--border)] bg-[var(--surface)] py-8">
         <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-4 px-4 sm:px-6 text-xs text-[var(--text-muted)]">
-          <div className="flex items-center gap-2 font-medium text-[var(--text-secondary)]">
-            <span className="grid h-6 w-6 place-items-center rounded-md bg-[var(--accent-soft)] text-[10px] font-bold text-[var(--accent-text)]">IV</span>
-            <span>IntelliView Pro · AI Interview &amp; Coding Assessment Platform</span>
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-[var(--text-heading)]">IntelliView Pro</span>
+            <span>· Role-Isolated AI Interview &amp; Coding Assessment Platform</span>
           </div>
           <div className="flex items-center gap-5">
-            <Link to="/practice" className="hover:text-[var(--text-heading)] no-underline text-inherit">Practice</Link>
-            <Link to="/candidate/login" className="hover:text-[var(--text-heading)] no-underline text-inherit">Candidate Sign In</Link>
-            <Link to="/company/login" className="hover:text-[var(--text-heading)] no-underline text-inherit">Company Sign In</Link>
+            <Link to="/candidate/login" className="hover:text-[var(--text-heading)] no-underline text-inherit">Candidate Login</Link>
+            <Link to="/company/login" className="hover:text-[var(--text-heading)] no-underline text-inherit">Company Login</Link>
+            <Link to="/candidate/register" className="hover:text-[var(--text-heading)] no-underline text-inherit">Candidate Register</Link>
+            <Link to="/company/register" className="hover:text-[var(--text-heading)] no-underline text-inherit">Company Register</Link>
           </div>
         </div>
       </footer>

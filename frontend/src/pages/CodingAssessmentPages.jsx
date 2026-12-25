@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 import { motion as Motion } from "motion/react";
@@ -51,13 +51,11 @@ const languageLabels = {
   java: "Java 17",
 };
 
+const EMPTY_HEADERS = {};
+
 function useWorkspaceApi() {
-  const { backendUrl, user } = useInterview();
-  const headers = useMemo(
-    () => ({ Authorization: `Bearer ${user?.access_token || ""}` }),
-    [user?.access_token],
-  );
-  return { backendUrl, headers };
+  const { backendUrl } = useInterview();
+  return { backendUrl, headers: EMPTY_HEADERS };
 }
 
 function errorText(error) {
@@ -294,7 +292,7 @@ export function AssessmentBuilderPage() {
         { headers },
       );
       toast.success("Assessment validated and published.");
-      navigate("/company", { replace: true });
+      navigate("/company/dashboard", { replace: true });
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -315,17 +313,17 @@ export function AssessmentBuilderPage() {
 
   if (loading) {
     return (
-      <DashboardLayout workspace="company" breadcrumbs={[{ label: "Assessments", to: "/company" }, { label: "Builder" }]}>
+      <DashboardLayout workspace="company" breadcrumbs={[{ label: "Assessments", to: "/company/dashboard" }, { label: "Builder" }]}>
         <SkeletonLoader rows={4} />
       </DashboardLayout>
     );
   }
   if (!assessment) {
     return (
-      <DashboardLayout workspace="company" breadcrumbs={[{ label: "Assessments", to: "/company" }, { label: "Builder" }]}>
+      <DashboardLayout workspace="company" breadcrumbs={[{ label: "Assessments", to: "/company/dashboard" }, { label: "Builder" }]}>
         <div className="space-y-4">
           <p className="coding-error" role="alert">{message || "Draft not found."}</p>
-          <Link className="btn-ghost" to="/company">Back to assessments</Link>
+          <Link className="btn-ghost" to="/company/dashboard">Back to assessments</Link>
         </div>
       </DashboardLayout>
     );
@@ -335,7 +333,7 @@ export function AssessmentBuilderPage() {
   return (
     <DashboardLayout
       workspace="company"
-      breadcrumbs={[{ label: "Assessments", to: "/company" }, { label: assessment.title || "Builder" }]}
+      breadcrumbs={[{ label: "Assessments", to: "/company/dashboard" }, { label: assessment.title || "Builder" }]}
     >
       <AnimatedPage className="space-y-6">
         <PageHeader
@@ -347,7 +345,7 @@ export function AssessmentBuilderPage() {
               <button type="button" className="btn-ghost" disabled={saving} onClick={saveDraft}>
                 {saving ? "Saving…" : "Save draft"}
               </button>
-              <Link className="btn-ghost" to="/company">Exit builder</Link>
+              <Link className="btn-ghost" to="/company/dashboard">Exit builder</Link>
             </div>
           )}
         />
@@ -821,12 +819,12 @@ export function CandidateCodingWorkspace() {
   const { logout, user } = useInterview();
   const navigate = useNavigate();
   const [proctorWarningMessage, setProctorWarningMessage] = useState("");
-  const codingProctorActive = Boolean(attempt?.status === "in_progress" && user?.access_token);
+  const codingProctorActive = Boolean(attempt?.status === "in_progress" && user?.email);
   const proctoringEvents = useProctoringEvents({
     active: codingProctorActive,
     assignmentId,
     backendUrl,
-    accessToken: user?.access_token || "",
+    isAuthenticated: Boolean(user?.email),
   });
   const faceDetection = useFaceDetection({
     active: codingProctorActive,
@@ -986,7 +984,7 @@ export function CandidateCodingWorkspace() {
       const response = await axios.post(
         `${backendUrl}/api/workspaces/assignments/${assignmentId}/resume`,
         form,
-        { headers: { Authorization: headers.Authorization } },
+        { withCredentials: true },
       );
       setAttempt((current) => ({ ...current, resume_uploaded: true }));
       setResumeMessage(`Processed ${response.data.filename}.`);
@@ -1153,7 +1151,7 @@ export function CandidateCodingWorkspace() {
       <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
         <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4">
           <p className="text-sm text-[var(--red-text)]" role="alert">{error || "Unable to open this assignment."}</p>
-          <button type="button" className="btn-ghost" onClick={() => navigate("/candidate")}>Back to candidate workspace</button>
+          <button type="button" className="btn-ghost" onClick={() => navigate("/candidate/dashboard")}>Back to candidate workspace</button>
         </section>
       </main>
     );
@@ -1169,7 +1167,7 @@ export function CandidateCodingWorkspace() {
       <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <header className="border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4 sm:px-6">
-            <Link to="/candidate" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
+            <Link to="/candidate/dashboard" className="flex items-center gap-2.5 text-[var(--text-heading)] no-underline">
               <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)]">IV</span>
               <span className="text-sm font-bold">{attempt.company}</span>
             </Link>
@@ -1296,7 +1294,7 @@ export function CandidateCodingWorkspace() {
       <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <header className="border-b border-[var(--border)] bg-[var(--bg-header)]">
           <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4 sm:px-6">
-            <Link to="/candidate" className="flex items-center gap-2 text-[var(--text-heading)] no-underline font-bold">
+            <Link to="/candidate/dashboard" className="flex items-center gap-2 text-[var(--text-heading)] no-underline font-bold">
               <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)]">IV</span>
               <span>IntelliView Pro</span>
             </Link>
@@ -1314,7 +1312,7 @@ export function CandidateCodingWorkspace() {
             <p className="text-xs text-[var(--text-muted)]">
               Your submission is final. Detailed hidden test cases are available only to the hiring company.
             </p>
-            <Link className="btn-primary w-auto" to="/candidate">Back to assigned tests</Link>
+            <Link className="btn-primary w-auto" to="/candidate/dashboard">Back to assigned tests</Link>
           </AnimatedCard>
         </main>
       </AnimatedPage>
@@ -1326,7 +1324,7 @@ export function CandidateCodingWorkspace() {
       {/* Top IDE Header */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-header)] px-4 py-2.5">
         <div className="flex items-center gap-3 min-w-0">
-          <Link to="/candidate" className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] no-underline" title="Back to dashboard">
+          <Link to="/candidate/dashboard" className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] no-underline" title="Back to dashboard">
             IV
           </Link>
           <div className="min-w-0">
@@ -1791,7 +1789,7 @@ export function CompanySubmissionsPage() {
           eyebrow="Company Workspace"
           title="Candidate Submissions"
           description="Review completed assessment scores, code submissions, and proctoring signals."
-          actions={<Link className="btn-ghost" to="/company">Back to assessments</Link>}
+          actions={<Link className="btn-ghost" to="/company/dashboard">Back to assessments</Link>}
         />
 
         {error && <p className="coding-error" role="alert">{error}</p>}

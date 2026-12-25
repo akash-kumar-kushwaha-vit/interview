@@ -6,7 +6,8 @@ export function useClosedBookVisibility({
   active,
   sessionId,
   backendUrl,
-  accessToken,
+  isAuthenticated = false,
+  accessToken = "",
   initialWarningCount = 0,
 }) {
   const [warningCount, setWarningCount] = useState(initialWarningCount);
@@ -14,8 +15,9 @@ export function useClosedBookVisibility({
   const [failedWarning, setFailedWarning] = useState(null);
   const [retrying, setRetrying] = useState(false);
 
-  const sessionRef = useRef({ sessionId, backendUrl, accessToken });
-  sessionRef.current = { sessionId, backendUrl, accessToken };
+  const authReady = Boolean(isAuthenticated || accessToken);
+  const sessionRef = useRef({ sessionId, backendUrl, accessToken, authReady });
+  sessionRef.current = { sessionId, backendUrl, accessToken, authReady };
 
   const pendingRevealRef = useRef(false);
   const inFlightEventsRef = useRef(new Set());
@@ -26,7 +28,7 @@ export function useClosedBookVisibility({
 
   const persistWarning = useCallback(async ({ eventId, hiddenDurationMs, showImmediately }) => {
     const current = sessionRef.current;
-    if (!current.sessionId || !current.accessToken) return;
+    if (!current.sessionId || !current.authReady) return;
     if (inFlightEventsRef.current.has(eventId)) return;
     inFlightEventsRef.current.add(eventId);
 
@@ -38,7 +40,8 @@ export function useClosedBookVisibility({
           hidden_duration_ms: Math.round(hiddenDurationMs),
         },
         {
-          headers: { Authorization: `Bearer ${current.accessToken}` },
+          withCredentials: true,
+          ...(current.accessToken ? { headers: { Authorization: `Bearer ${current.accessToken}` } } : {}),
         },
       );
       setWarningCount(Number(response.data.warning_count || 0));
@@ -76,7 +79,7 @@ export function useClosedBookVisibility({
   persistRef.current = persistWarning;
 
   useEffect(() => {
-    if (!active || !sessionId || !accessToken) {
+    if (!active || !sessionId || !authReady) {
       pendingRevealRef.current = false;
       return undefined;
     }
@@ -115,7 +118,7 @@ export function useClosedBookVisibility({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       tracker.dispose();
     };
-  }, [active, sessionId, accessToken]);
+  }, [active, sessionId, authReady]);
 
   const retryFailedWarning = useCallback(async () => {
     if (!failedWarning || retrying) return;

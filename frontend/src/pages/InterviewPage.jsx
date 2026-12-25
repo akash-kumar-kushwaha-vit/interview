@@ -27,6 +27,7 @@ import { useFaceDetection } from "../hooks/useFaceDetection";
 import { useClipboardRestriction } from "../hooks/useClipboardRestriction";
 import { ProctoringStatus, ProctoringWarningDialog, ClipboardNotice } from "../components/ProctoringStatus";
 import { createEpisodeId } from "../utils/proctoringConfig";
+import { buildApiHeaders } from "../utils/apiClient";
 
 const FALLBACK_Q1 = "Given an array of integers, return indices of the two numbers such that they add up to a specific target.";
 
@@ -86,7 +87,7 @@ export default function InterviewPage() {
 
   const [sessionId, setSessionId] = useState(urlSessionId || activeSessionId || null);
   const [sessionStatus, setSessionStatus] = useState("in_progress");
-  const [sessionLoading, setSessionLoading] = useState(Boolean(urlSessionId && user?.access_token));
+  const [sessionLoading, setSessionLoading] = useState(Boolean(urlSessionId && user?.email));
   const [sessionError, setSessionError] = useState("");
   const [closedBookActiveServer, setClosedBookActiveServer] = useState(false);
   const [initialWarningCount, setInitialWarningCount] = useState(0);
@@ -139,14 +140,11 @@ export default function InterviewPage() {
   const currentCodeDraft = codeDrafts[questionKey] ?? "";
   const hasSavedCodeDraft = Object.prototype.hasOwnProperty.call(codeDrafts, questionKey);
 
-  const authHeaders = useCallback(
-    () => ({ Authorization: `Bearer ${user?.access_token || ""}` }),
-    [user?.access_token],
-  );
+  const authHeaders = useCallback(() => ({}), []);
 
   const isClosedBookRoundActive = Boolean(
     sessionId
-    && user?.access_token
+    && user?.email
     && isClosedBook
     && closedBookActiveServer
     && sessionStatus === "in_progress"
@@ -169,7 +167,7 @@ export default function InterviewPage() {
     active: isClosedBookRoundActive,
     sessionId,
     backendUrl,
-    accessToken: user?.access_token || "",
+    isAuthenticated: Boolean(user?.email),
     initialWarningCount,
   });
 
@@ -178,7 +176,7 @@ export default function InterviewPage() {
     active: isClosedBookRoundActive,
     sessionId,
     backendUrl,
-    accessToken: user?.access_token || "",
+    isAuthenticated: Boolean(user?.email),
     initialWarningCount,
   });
   const faceDetection = useFaceDetection({
@@ -249,7 +247,7 @@ export default function InterviewPage() {
   }, [backendUrl]);
 
   const persistSessionState = useCallback(async (overrides = {}) => {
-    if (!sessionId || !user?.access_token || sessionStatus !== "in_progress") return true;
+    if (!sessionId || !user?.email || sessionStatus !== "in_progress") return true;
     const payload = {
       phase: overrides.phase ?? phase,
       technical_phase: overrides.technical_phase ?? technicalPhase,
@@ -302,7 +300,7 @@ export default function InterviewPage() {
     }
   }, [
     sessionId,
-    user?.access_token,
+    user?.email,
     sessionStatus,
     phase,
     technicalPhase,
@@ -324,7 +322,7 @@ export default function InterviewPage() {
   ]);
 
   const saveDraftNow = useCallback(async (draftOverride = null) => {
-    if (!sessionId || !user?.access_token || sessionStatus !== "in_progress") return true;
+    if (!sessionId || !user?.email || sessionStatus !== "in_progress") return true;
     const answerVal = draftOverride?.answer_draft ?? userInput;
     const codeVal = draftOverride?.code_draft ?? currentCodeDraft;
     const langVal = draftOverride?.code_language ?? codeLanguage;
@@ -373,11 +371,11 @@ export default function InterviewPage() {
       }
       return false;
     }
-  }, [sessionId, user?.access_token, sessionStatus, userInput, currentCodeDraft, codeLanguage, questionKey, backendUrl, authHeaders]);
+  }, [sessionId, user?.email, sessionStatus, userInput, currentCodeDraft, codeLanguage, questionKey, backendUrl, authHeaders]);
 
   // Debounced autosave for answer draft & code draft
   useEffect(() => {
-    if (!initialized || isHydratingRef.current || !sessionId || !user?.access_token || sessionStatus !== "in_progress") {
+    if (!initialized || isHydratingRef.current || !sessionId || !user?.email || sessionStatus !== "in_progress") {
       return undefined;
     }
     const serialized = JSON.stringify({
@@ -394,7 +392,7 @@ export default function InterviewPage() {
       saveDraftNow();
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [initialized, sessionId, user?.access_token, sessionStatus, userInput, currentCodeDraft, codeLanguage, questionKey, saveDraftNow]);
+  }, [initialized, sessionId, user?.email, sessionStatus, userInput, currentCodeDraft, codeLanguage, questionKey, saveDraftNow]);
 
   // Automatically retry failed autosave when back online
   useEffect(() => {
@@ -456,10 +454,8 @@ export default function InterviewPage() {
         `${backendUrl}/api/interview/start-or-followup`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(user?.access_token ? authHeaders() : {}),
-          },
+          credentials: "include",
+          headers: buildApiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             user_input: "",
             history: [],
@@ -522,7 +518,7 @@ export default function InterviewPage() {
         }
       }
 
-      if (activeId && user?.access_token) {
+      if (activeId && user?.email) {
         await axios.put(
           `${backendUrl}/api/interview/sessions/${activeId}/state`,
           {
@@ -549,7 +545,7 @@ export default function InterviewPage() {
   }, [
     backendUrl,
     currentQuestionId,
-    user?.access_token,
+    user?.email,
     authHeaders,
     setHistory,
     speakText,
@@ -566,13 +562,13 @@ export default function InterviewPage() {
     effectRan.current = true;
 
     const bootstrapSession = async () => {
-      if (urlSessionId && !user?.access_token) {
+      if (urlSessionId && !user?.email) {
         setSessionLoading(false);
         setSessionError("Please sign in to resume your saved interview session.");
         return;
       }
 
-      if (user?.access_token) {
+      if (user?.email) {
         let targetSessionId = urlSessionId || activeSessionId;
         if (!targetSessionId) {
           try {
@@ -687,7 +683,7 @@ export default function InterviewPage() {
     initialized,
     urlSessionId,
     activeSessionId,
-    user?.access_token,
+    user?.email,
     backendUrl,
     interviewType,
     jobRole,
@@ -719,7 +715,7 @@ export default function InterviewPage() {
   const confirmFinishInterview = async () => {
     if (isCompleting) return;
     setIsCompleting(true);
-    if (sessionId && user?.access_token && sessionStatus === "in_progress") {
+    if (sessionId && user?.email && sessionStatus === "in_progress") {
       const saved = await persistSessionState({
         phase: "done",
         technical_phase: "done",
@@ -730,7 +726,7 @@ export default function InterviewPage() {
         return;
       }
     }
-    if (urlAssignmentId && sessionId && user?.access_token) {
+    if (urlAssignmentId && sessionId && user?.email) {
       try {
         const response = await axios.post(
           `${backendUrl}/api/workspaces/assignments/${urlAssignmentId}/rounds/complete`,
@@ -769,10 +765,8 @@ export default function InterviewPage() {
     try {
       const res = await fetch(`${backendUrl}/api/interview/start-or-followup`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(user?.access_token ? authHeaders() : {}),
-        },
+        credentials: "include",
+        headers: buildApiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           user_input: text,
           session_id: sessionId,
@@ -1241,7 +1235,7 @@ export default function InterviewPage() {
             </span>
           )}
 
-          {user?.access_token && (
+          {user?.email && (
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium" role="status" aria-live="polite">
               {saveStatus === "saving" && (
                 <span className="inline-flex items-center gap-1.5 text-[var(--accent-text)]">

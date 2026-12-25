@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
@@ -21,7 +21,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useInterview } from "../store/interviewStore";
-import DashboardLayout, { PageHeader } from "../components/ui/DashboardLayout";
+import { CandidateLayout, CompanyLayout } from "../components/layouts/PortalLayouts";
+import { PageHeader } from "../components/ui/DashboardLayout";
 import DataTable from "../components/ui/DataTable";
 import { TrendBarChart } from "../components/ui/AnalyticsCharts";
 import {
@@ -36,13 +37,11 @@ import {
   StatusBadge,
 } from "../components/ui/AnimatedPrimitives";
 
+const EMPTY_HEADERS = {};
+
 function useWorkspaceApi() {
-  const { backendUrl, user } = useInterview();
-  const headers = useMemo(
-    () => ({ Authorization: `Bearer ${user?.access_token || ""}` }),
-    [user?.access_token],
-  );
-  return { backendUrl, headers };
+  const { backendUrl } = useInterview();
+  return { backendUrl, headers: EMPTY_HEADERS };
 }
 
 function formatDuration(minutes) {
@@ -201,7 +200,7 @@ export function CompanyDashboard() {
   ];
 
   return (
-    <DashboardLayout workspace="company" breadcrumbs={[{ label: "Overview" }]}>
+    <CompanyLayout breadcrumbs={[{ label: "Dashboard" }]}>
       <AnimatedPage className="space-y-6">
         <PageHeader
           eyebrow="Company Workspace"
@@ -479,93 +478,18 @@ export function CompanyDashboard() {
           </>
         )}
       </AnimatedPage>
-    </DashboardLayout>
-  );
-}
-
-export function CompanySetupPage() {
-  const { backendUrl, headers } = useWorkspaceApi();
-  const { setUser, user } = useInterview();
-  const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const createWorkspace = async (event) => {
-    event.preventDefault();
-    if (loading) return;
-    if (!name.trim()) {
-      setError("Enter your company name.");
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const response = await axios.post(
-        `${backendUrl}/api/workspaces/companies`,
-        { name },
-        { headers },
-      );
-      const updatedUser = { ...user, ...response.data };
-      setUser(updatedUser);
-      localStorage.setItem("openmock_user", JSON.stringify(updatedUser));
-      toast.success("Company workspace created.");
-      navigate("/company", { replace: true });
-    } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Unable to create the company workspace.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <DashboardLayout workspace="candidate" breadcrumbs={[{ label: "Company Setup" }]}>
-      <AnimatedPage className="max-w-xl mx-auto">
-        <PageHeader
-          eyebrow="Workspace Upgrade"
-          title="Set up a company workspace"
-          description="Your account transitions to a company recruiter only after you confirm creation."
-        />
-        <AnimatedCard className="p-6">
-          <form className="space-y-4" onSubmit={createWorkspace}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="company-name">Company name</label>
-              <input
-                autoFocus
-                className="text-input"
-                id="company-name"
-                maxLength={120}
-                placeholder="e.g. Acme Engineering"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </div>
-            {error && <p className="text-xs text-[var(--red-text)]" role="alert">{error}</p>}
-            <div className="flex items-center justify-between gap-3 pt-2">
-              <Link className="btn-ghost" to="/candidate">Back to dashboard</Link>
-              <AnimatedButton type="submit" loading={loading} className="w-auto">
-                {loading ? "Creating workspace…" : "Create company workspace"}
-              </AnimatedButton>
-            </div>
-          </form>
-        </AnimatedCard>
-      </AnimatedPage>
-    </DashboardLayout>
+    </CompanyLayout>
   );
 }
 
 export function CandidateDashboard() {
   const { backendUrl, headers } = useWorkspaceApi();
-  const { setUser, user } = useInterview();
+  const { user } = useInterview();
   const [assignments, setAssignments] = useState([]);
   const [activeInterviews, setActiveInterviews] = useState([]);
   const [completedReports, setCompletedReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [invite, setInvite] = useState("");
-  const [inviteError, setInviteError] = useState("");
-  const [joining, setJoining] = useState(false);
   const [submission, setSubmission] = useState(null);
   const navigate = useNavigate();
 
@@ -591,29 +515,6 @@ export function CandidateDashboard() {
   useEffect(() => {
     loadAssignments();
   }, [loadAssignments]);
-
-  const joinCompany = async (event) => {
-    event.preventDefault();
-    if (joining) return;
-    setJoining(true);
-    setInviteError("");
-    try {
-      const response = await axios.post(
-        `${backendUrl}/api/workspaces/companies/join`,
-        { token: invite.trim() },
-        { headers },
-      );
-      const updatedUser = { ...user, ...response.data };
-      setUser(updatedUser);
-      localStorage.setItem("openmock_user", JSON.stringify(updatedUser));
-      toast.success("Joined company workspace.");
-      navigate("/company", { replace: true });
-    } catch (requestError) {
-      setInviteError(requestError.response?.data?.detail || "Unable to use this invitation.");
-    } finally {
-      setJoining(false);
-    }
-  };
 
   const openAssignment = async (assignment) => {
     if (assignment.status === "submitted") {
@@ -652,10 +553,10 @@ export function CandidateDashboard() {
   }));
 
   return (
-    <DashboardLayout workspace="candidate" breadcrumbs={[{ label: "Dashboard" }]}>
+    <CandidateLayout breadcrumbs={[{ label: "Dashboard" }]}>
       <AnimatedPage className="space-y-6">
         <PageHeader
-          eyebrow="Candidate Workspace"
+          eyebrow="Candidate Portal"
           title={`Welcome back, ${user?.name?.split(" ")[0] || "Candidate"}`}
           description="Track upcoming company assessments, resume active sessions, and review your completed reports."
           actions={(
@@ -663,7 +564,7 @@ export function CandidateDashboard() {
               <Link className="btn-ghost" to="/candidate/reports">
                 <History size={15} /> Report History
               </Link>
-              <Link className="btn-primary w-auto" to="/practice">
+              <Link className="btn-primary w-auto" to="/candidate/interviews">
                 <Mic size={15} /> Start Mock Interview
               </Link>
             </>
@@ -837,41 +738,25 @@ export function CandidateDashboard() {
                   />
                 </ChartCard>
 
-                <AnimatedCard className="p-5 space-y-4">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--text-heading)]">Hiring for a company?</h2>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                      Create a separate company workspace or join an existing team with an invitation code.
-                    </p>
+                <AnimatedCard className="p-5 space-y-3">
+                  <h2 className="text-sm font-semibold text-[var(--text-heading)]">Resume &amp; Preparation</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Keep your resume indexed for personalized technical questions and practice anytime in the coding workspace.
+                  </p>
+                  <div className="flex flex-col gap-2 pt-1">
+                    <Link className="btn-ghost w-full justify-start" to="/candidate/resume">
+                      <FileText size={14} /> Manage my resume
+                    </Link>
+                    <Link className="btn-ghost w-full justify-start" to="/candidate/coding">
+                      <Code2 size={14} /> Coding practice
+                    </Link>
                   </div>
-                  <Link className="btn-ghost w-full" to="/company/setup">
-                    Set up company workspace
-                  </Link>
-                  <form className="space-y-2 border-t border-[var(--border)] pt-3" onSubmit={joinCompany}>
-                    <label className="text-xs font-medium text-[var(--text-secondary)] block" htmlFor="company-invitation">
-                      Join with invitation
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        id="company-invitation"
-                        className="text-input min-h-[38px] h-[38px]"
-                        value={invite}
-                        onChange={(event) => setInvite(event.target.value)}
-                        placeholder="Invitation token"
-                        required
-                      />
-                      <AnimatedButton className="btn-sm w-auto shrink-0" type="submit" loading={joining} disabled={!invite.trim()}>
-                        Join
-                      </AnimatedButton>
-                    </div>
-                    {inviteError && <p className="text-xs text-[var(--red-text)]" role="alert">{inviteError}</p>}
-                  </form>
                 </AnimatedCard>
               </aside>
             </div>
           </>
         )}
       </AnimatedPage>
-    </DashboardLayout>
+    </CandidateLayout>
   );
 }

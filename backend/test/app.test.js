@@ -1,20 +1,28 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import test, { after, before } from "node:test";
 
 const port = 18080;
 const baseUrl = `http://127.0.0.1:${port}`;
+const testDbName = `iv_test_app_${crypto.randomBytes(4).toString("hex")}`;
 let server;
 
 before(async () => {
   server = spawn(process.execPath, ["src/app.js"], {
     cwd: new URL("..", import.meta.url),
-    env: { ...process.env, PORT: String(port), GOOGLE_CLIENT_ID: " " },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      MONGODB_DB_NAME: testDbName,
+      GOOGLE_CLIENT_ID: " ",
+      DISABLE_AUTH_RATE_LIMIT: "1",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
   let ready = false;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
     try {
       const response = await fetch(`${baseUrl}/`);
       if (response.ok) {
@@ -28,8 +36,17 @@ before(async () => {
   assert.ok(ready, "Backend server did not become ready");
 });
 
-after(() => {
+after(async () => {
   if (server && !server.killed) server.kill();
+  process.env.MONGODB_DB_NAME = testDbName;
+  try {
+    const { getDb, closeDatabase } = await import("../src/db.js");
+    const db = await getDb();
+    await db.dropDatabase();
+    await closeDatabase();
+  } catch {
+    // ignore cleanup errors
+  }
 });
 
 test("GET / returns an online health response", async () => {

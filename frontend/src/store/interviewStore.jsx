@@ -1,17 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import axios from "axios";
 
 const InterviewContext = createContext(null);
+const AUTH_CHANNEL_NAME = "intelliview_auth";
 
 export const InterviewProvider = ({ children }) => {
-  const [themePreference, setThemePreference] = useState(() => {
-    try {
-      const saved = localStorage.getItem("intelliview_theme");
-      return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
-    } catch {
-      return "system";
-    }
-  });
-
+  const [themePreference, setThemePreference] = useState("system");
   const [systemTheme, setSystemTheme] = useState(() => (
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
       ? "light"
@@ -34,12 +28,7 @@ export const InterviewProvider = ({ children }) => {
     document.documentElement.style.colorScheme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", theme === "light" ? "#F8FAFC" : "#09090B");
-    try {
-      localStorage.setItem("intelliview_theme", themePreference);
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [theme, themePreference]);
+  }, [theme]);
 
   const toggleTheme = useCallback(() => {
     setThemePreference((prev) => {
@@ -54,6 +43,7 @@ export const InterviewProvider = ({ children }) => {
       setThemePreference(nextTheme);
     }
   }, []);
+
   const [interviewType, setInterviewType] = useState("hr");
   const [currentQuestionId, setCurrentQuestionId] = useState("hr_1");
   const [backendUrl, setBackendUrl] = useState(import.meta.env.VITE_BACKEND_URL || "http://localhost:8000");
@@ -61,23 +51,16 @@ export const InterviewProvider = ({ children }) => {
   const [history, setHistory] = useState([]);
   const [technicalCritiques, setTechnicalCritiques] = useState([]);
 
-  // Phase 2: Technical round state
   const [jobRole, setJobRole] = useState("");
   const [questions, setQuestions] = useState([]);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [questionResults, setQuestionResults] = useState([]);
-  const [phase, setPhase] = useState("intro"); // 'intro' | 'loading' | 'quiz' | 'done'
+  const [phase, setPhase] = useState("intro");
 
-  // User auth state
-  const [user, setUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("openmock_user") || "null");
-    } catch {
-      return null;
-    }
-  });
+  // Authentication lives strictly in React memory backed by HttpOnly JWT cookies
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
 
-  // Progressive Coding Round sub-phases: 'coding' | 'evaluating' | 'followup1' | 'followup2' | 'done'
   const [technicalPhase, setTechnicalPhase] = useState("coding");
   const [submittedCode, setSubmittedCode] = useState("");
   const [followUps, setFollowUps] = useState([]);
@@ -85,6 +68,100 @@ export const InterviewProvider = ({ children }) => {
   const [technicalIntroStage, setTechnicalIntroStage] = useState(0);
   const [isClosedBook, setIsClosedBook] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState(null);
+
+  const clearVolatileSessionState = useCallback(() => {
+    setHistory([]);
+    setTechnicalCritiques([]);
+    setJobRole("");
+    setQuestions([]);
+    setCurrentQuestionIdx(0);
+    setQuestionResults([]);
+    setPhase("intro");
+    setTechnicalPhase("coding");
+    setSubmittedCode("");
+    setFollowUps([]);
+    setCurrentScore(0);
+    setTechnicalIntroStage(0);
+    setIsClosedBook(false);
+    setActiveSessionId(null);
+  }, []);
+
+  const broadcastAuthEvent = useCallback((type, nextUser = null) => {
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        const ch = new BroadcastChannel(AUTH_CHANNEL_NAME);
+        ch.postMessage({ type, email: nextUser?.email || null, role: nextUser?.role || null });
+        ch.close();
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const response = await axios.get(`${backendUrl}/api/auth/me`, { withCredentials: true });
+      const verified = response.data || null;
+      setUser(verified);
+      if (["light", "dark", "system"].includes(verified?.preferences?.theme)) {
+        setThemePreference(verified.preferences.theme);
+      }
+      return verified;
+    } catch {
+      setUser(null);
+      return null;
+    } finally {
+      setAuthReady(true);
+    }
+  }, [backendUrl]);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const setAuthenticatedUser = useCallback((nextUser) => {
+    clearVolatileSessionState();
+    setUser(nextUser);
+    setAuthReady(true);
+    if (["light", "dark", "system"].includes(nextUser?.preferences?.theme)) {
+      setThemePreference(nextUser.preferences.theme);
+    }
+    broadcastAuthEvent(nextUser ? "login" : "logout", nextUser);
+  }, [broadcastAuthEvent, clearVolatileSessionState]);
+
+  const logout = useCallback(async ({ skipServer = false } = {}) => {
+    clearVolatileSessionState();
+    setUser(null);
+    setAuthReady(true);
+    broadcastAuthEvent("logout", null);
+    if (!skipServer) {
+      try {
+        await axios.post(`${backendUrl}/api/auth/logout`, {}, { withCredentials: true });
+      } catch {
+        // Already cleared locally
+      }
+    }
+  }, [backendUrl, broadcastAuthEvent, clearVolatileSessionState]);
+
+  useEffect(() => {
+    let channel = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+      channel.onmessage = (msg) => {
+        if (msg?.data?.type === "logout") {
+          clearVolatileSessionState();
+          setUser(null);
+          setAuthReady(true);
+        } else if (msg?.data?.type === "login") {
+          clearVolatileSessionState();
+          refreshSession();
+        }
+      };
+    }
+    return () => {
+      channel?.close();
+    };
+  }, [clearVolatileSessionState, refreshSession]);
 
   const addMessage = (role, content) => {
     setHistory((prev) => [...prev, { role, content }]);
@@ -102,36 +179,8 @@ export const InterviewProvider = ({ children }) => {
     });
   };
 
-  const logout = useCallback(() => {
-    localStorage.removeItem("openmock_user");
-    setUser(null);
-    setHistory([]);
-    setTechnicalCritiques([]);
-    setQuestions([]);
-    setCurrentQuestionIdx(0);
-    setQuestionResults([]);
-    setPhase("intro");
-    setTechnicalPhase("coding");
-    setSubmittedCode("");
-    setFollowUps([]);
-    setCurrentScore(0);
-    setTechnicalIntroStage(0);
-    setIsClosedBook(false);
-    setActiveSessionId(null);
-  }, []);
-
   const reset = () => {
-    setHistory([]);
-    setTechnicalCritiques([]);
-    setQuestions([]);
-    setCurrentQuestionIdx(0);
-    setQuestionResults([]);
-    setPhase("intro");
-    setTechnicalPhase("coding");
-    setSubmittedCode("");
-    setFollowUps([]);
-    setCurrentScore(0);
-    setTechnicalIntroStage(0);
+    clearVolatileSessionState();
   };
 
   return (
@@ -163,7 +212,10 @@ export const InterviewProvider = ({ children }) => {
         phase,
         setPhase,
         user,
+        authReady,
         setUser,
+        setAuthenticatedUser,
+        refreshSession,
         logout,
         technicalPhase,
         setTechnicalPhase,

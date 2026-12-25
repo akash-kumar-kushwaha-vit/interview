@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import { ArrowRight, CheckCircle2, Clock, FileText, Mic, Play, RefreshCw } from "lucide-react";
@@ -19,13 +19,11 @@ function formatTimestamp(unixSeconds) {
   return new Date(Number(unixSeconds) * 1000).toLocaleString();
 }
 
-export default function ReportHistoryPage() {
-  const { backendUrl, user } = useInterview();
+const EMPTY_HEADERS = {};
 
-  const headers = useMemo(
-    () => ({ Authorization: `Bearer ${user?.access_token || ""}` }),
-    [user?.access_token],
-  );
+export default function ReportHistoryPage() {
+  const { backendUrl } = useInterview();
+  const headers = EMPTY_HEADERS;
 
   const [reports, setReports] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
@@ -66,7 +64,7 @@ export default function ReportHistoryPage() {
           description="Review completed final evaluation reports or resume an active interview session."
           actions={(
             <>
-              <Link className="btn-ghost" to="/candidate">Assigned tests</Link>
+              <Link className="btn-ghost" to="/candidate/dashboard">Assigned tests</Link>
               <Link className="btn-primary w-auto" to="/practice">
                 <Mic size={15} /> Start new interview
               </Link>

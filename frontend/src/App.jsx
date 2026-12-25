@@ -1,104 +1,69 @@
-// App.jsx
-import { useEffect, useState } from "react";
-import axios from "axios";
-import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate } from "react-router-dom";
 import { MotionConfig } from "motion/react";
 import { Toaster } from "sonner";
 import { InterviewProvider, useInterview } from "./store/interviewStore";
+import {
+  AdminRoute,
+  ApprovedCompanyRoute,
+  CandidateRoute,
+  CompanyRoute,
+  PublicOnlyRoute,
+} from "./components/auth/RouteGuards";
 import EntryPage from "./pages/EntryPage";
+import { AboutPage, ContactPage, FeaturesPage } from "./pages/PublicInfoPages";
 import AuthPage from "./pages/AuthPage";
+import CompanyRegisterPage from "./pages/CompanyRegisterPage";
+import { ForgotPasswordPage, ResetPasswordPage } from "./pages/ForgotResetPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import InterviewPage from "./pages/InterviewPage";
 import ReportPage from "./pages/ReportPage";
 import ReportHistoryPage from "./pages/ReportHistoryPage";
+import { CandidateDashboard, CompanyDashboard } from "./pages/WorkspacePages";
 import {
-  CandidateDashboard,
-  CompanyDashboard,
-  CompanySetupPage,
-} from "./pages/WorkspacePages";
+  CandidateAssessmentsPage,
+  CandidateCodingPracticePage,
+  CandidateInterviewsPage,
+  CandidateProfilePage,
+  CandidateResumePage,
+  CandidateSettingsPage,
+} from "./pages/candidate/CandidateSectionPages";
+import {
+  CompanyAnalyticsPage,
+  CompanyAssessmentsPage,
+  CompanyCandidatesPage,
+  CompanyCreateAssessmentPage,
+  CompanyInterviewsPage,
+  CompanyProfilePage,
+  CompanyQuestionBankPage,
+  CompanySettingsPage,
+} from "./pages/company/CompanySectionPages";
+import CompanyVerificationPage from "./pages/company/CompanyVerificationPage";
 import {
   AssessmentBuilderPage,
   CandidateCodingWorkspace,
   CompanySubmissionDetailPage,
   CompanySubmissionsPage,
 } from "./pages/CodingAssessmentPages";
-import { SkeletonLoader } from "./components/ui/AnimatedPrimitives";
+import { AdminAnalyticsPage, AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
+import AdminCompaniesPage from "./pages/admin/AdminCompaniesPage";
+import AdminCandidatesPage from "./pages/admin/AdminCandidatesPage";
+import {
+  AdminAssessmentsPage,
+  AdminAuditLogsPage,
+  AdminInterviewsPage,
+  AdminNotificationsPage,
+  AdminProctoringPage,
+  AdminProfilePage,
+  AdminQuestionsPage,
+  AdminSecurityPage,
+  AdminSettingsPage,
+  AdminSubmissionsPage,
+  AdminSupportPage,
+} from "./pages/admin/AdminOperationsPages";
 
 function ThemeToaster() {
   const { theme } = useInterview();
   return <Toaster position="top-right" richColors theme={theme} closeButton />;
-}
-
-function RequireRole({ role, children }) {
-  const { backendUrl, user, setUser, logout } = useInterview();
-  const location = useLocation();
-  const [verifiedFor, setVerifiedFor] = useState(null);
-  const [verifiedToken, setVerifiedToken] = useState(null);
-  const [identity, setIdentity] = useState(null);
-  const [verificationError, setVerificationError] = useState("");
-  const [retryCount, setRetryCount] = useState(0);
-  const token = user?.access_token;
-
-  useEffect(() => {
-    let active = true;
-    if (!token) return () => { active = false; };
-    axios.get(`${backendUrl}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    }).then((response) => {
-      if (!active) return;
-      const verifiedUser = { ...response.data, access_token: token };
-      setUser(verifiedUser);
-      localStorage.setItem("openmock_user", JSON.stringify(verifiedUser));
-      setIdentity(response.data);
-      setVerificationError("");
-      setVerifiedFor(location.pathname);
-      setVerifiedToken(token);
-    }).catch((requestError) => {
-      if (!active) return;
-      setIdentity(null);
-      setVerifiedFor(location.pathname);
-      setVerifiedToken(token);
-      if (requestError.response?.status === 401) {
-        setVerificationError("");
-        logout();
-        return;
-      }
-      setVerificationError("We couldn’t verify your sign-in. Check your connection and retry.");
-    });
-    return () => { active = false; };
-  }, [backendUrl, token, location.pathname, logout, setUser, retryCount]);
-
-  if (!token) {
-    return <Navigate to={role === "recruiter" ? "/company/login" : "/candidate/login"} replace />;
-  }
-  if (verifiedFor !== location.pathname || verifiedToken !== token) {
-    return (
-      <main className="min-h-screen bg-[var(--bg)] p-6 sm:p-10 max-w-4xl mx-auto" role="status">
-        <p className="text-sm text-[var(--text-secondary)] mb-4">Checking your sign-in…</p>
-        <SkeletonLoader rows={3} />
-      </main>
-    );
-  }
-  if (verificationError) {
-    return (
-      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
-        <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 shadow-[var(--shadow-card)]" role="alert">
-          <h1 className="text-xl font-bold text-[var(--text-heading)]">Can’t verify your sign-in</h1>
-          <p className="text-sm text-[var(--text-secondary)]">{verificationError}</p>
-          <button type="button" className="btn-primary" onClick={() => setRetryCount((count) => count + 1)}>
-            Retry
-          </button>
-        </section>
-      </main>
-    );
-  }
-  if (!identity) {
-    return <Navigate to={role === "recruiter" ? "/company/login" : "/candidate/login"} replace />;
-  }
-  if (identity.role !== role) {
-    return <Navigate to={identity.role === "recruiter" ? "/company" : "/candidate"} replace />;
-  }
-  return children;
 }
 
 export default function App() {
@@ -107,22 +72,87 @@ export default function App() {
       <InterviewProvider>
         <ThemeToaster />
         <Routes>
+          {/* Public Informational Routes */}
           <Route path="/" element={<EntryPage />} />
-          <Route path="/candidate/login" element={<AuthPage workspace="candidate" />} />
-          <Route path="/company/login" element={<AuthPage workspace="company" />} />
-          <Route path="/candidate" element={<RequireRole role="candidate"><CandidateDashboard /></RequireRole>} />
-          <Route path="/candidate/reports" element={<RequireRole role="candidate"><ReportHistoryPage /></RequireRole>} />
+          <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+
+          {/* Candidate Authentication Routes */}
+          <Route path="/candidate/login" element={<PublicOnlyRoute><AuthPage portal="candidate" mode="login" /></PublicOnlyRoute>} />
+          <Route path="/candidate/register" element={<PublicOnlyRoute><AuthPage portal="candidate" mode="register" /></PublicOnlyRoute>} />
+          <Route path="/candidate/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage portal="candidate" /></PublicOnlyRoute>} />
+          <Route path="/candidate/reset-password" element={<PublicOnlyRoute><ResetPasswordPage portal="candidate" /></PublicOnlyRoute>} />
+
+          {/* Company Authentication Routes */}
+          <Route path="/company/login" element={<PublicOnlyRoute><AuthPage portal="company" mode="login" /></PublicOnlyRoute>} />
+          <Route path="/company/register" element={<PublicOnlyRoute><CompanyRegisterPage /></PublicOnlyRoute>} />
+          <Route path="/company/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage portal="company" /></PublicOnlyRoute>} />
+          <Route path="/company/reset-password" element={<PublicOnlyRoute><ResetPasswordPage portal="company" /></PublicOnlyRoute>} />
+
+          {/* Admin Authentication Route (No public registration) */}
+          <Route path="/admin/login" element={<PublicOnlyRoute><AuthPage portal="admin" mode="login" /></PublicOnlyRoute>} />
+
+          {/* Dedicated Candidate Portal Routes */}
+          <Route path="/candidate" element={<Navigate to="/candidate/dashboard" replace />} />
+          <Route path="/candidate/dashboard" element={<CandidateRoute><CandidateDashboard /></CandidateRoute>} />
+          <Route path="/candidate/interviews" element={<CandidateRoute><CandidateInterviewsPage /></CandidateRoute>} />
+          <Route path="/candidate/assessments" element={<CandidateRoute><CandidateAssessmentsPage /></CandidateRoute>} />
+          <Route path="/candidate/coding" element={<CandidateRoute><CandidateCodingPracticePage /></CandidateRoute>} />
+          <Route path="/candidate/resume" element={<CandidateRoute><CandidateResumePage /></CandidateRoute>} />
+          <Route path="/candidate/reports" element={<CandidateRoute><ReportHistoryPage /></CandidateRoute>} />
+          <Route path="/candidate/profile" element={<CandidateRoute><CandidateProfilePage /></CandidateRoute>} />
+          <Route path="/candidate/settings" element={<CandidateRoute><CandidateSettingsPage /></CandidateRoute>} />
+          <Route path="/candidate/assignments/:assignmentId" element={<CandidateRoute><CandidateCodingWorkspace /></CandidateRoute>} />
           <Route path="/reports" element={<Navigate to="/candidate/reports" replace />} />
-          <Route path="/candidate/assignments/:assignmentId" element={<RequireRole role="candidate"><CandidateCodingWorkspace /></RequireRole>} />
-          <Route path="/company" element={<RequireRole role="recruiter"><CompanyDashboard /></RequireRole>} />
-          <Route path="/company/assessments/:assessmentId" element={<RequireRole role="recruiter"><AssessmentBuilderPage /></RequireRole>} />
-          <Route path="/company/submissions" element={<RequireRole role="recruiter"><CompanySubmissionsPage /></RequireRole>} />
-          <Route path="/company/submissions/:assignmentId" element={<RequireRole role="recruiter"><CompanySubmissionDetailPage /></RequireRole>} />
-          <Route path="/company/setup" element={<RequireRole role="candidate"><CompanySetupPage /></RequireRole>} />
-          <Route path="/practice" element={<LandingPage />} />
-          <Route path="/interview" element={<InterviewPage />} />
-          <Route path="/report" element={<ReportPage />} />
-          <Route path="*" element={<Navigate to="/" />} />
+          <Route path="/practice" element={<CandidateRoute><LandingPage /></CandidateRoute>} />
+          <Route path="/interview" element={<CandidateRoute><InterviewPage /></CandidateRoute>} />
+          <Route path="/report" element={<CandidateRoute><ReportPage /></CandidateRoute>} />
+
+          {/* Company Verification Status Route (Pending / Rejected Companies) */}
+          <Route path="/company/verification" element={<CompanyRoute><CompanyVerificationPage /></CompanyRoute>} />
+
+          {/* Dedicated Approved Company Portal Routes */}
+          <Route path="/company" element={<Navigate to="/company/dashboard" replace />} />
+          <Route path="/company/setup" element={<Navigate to="/company/register" replace />} />
+          <Route path="/company/dashboard" element={<ApprovedCompanyRoute><CompanyDashboard /></ApprovedCompanyRoute>} />
+          <Route path="/company/create-assessment" element={<ApprovedCompanyRoute><CompanyCreateAssessmentPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/assessments" element={<ApprovedCompanyRoute><CompanyAssessmentsPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/assessments/:assessmentId" element={<ApprovedCompanyRoute><AssessmentBuilderPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/questions" element={<ApprovedCompanyRoute><CompanyQuestionBankPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/candidates" element={<ApprovedCompanyRoute><CompanyCandidatesPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/interviews" element={<ApprovedCompanyRoute><CompanyInterviewsPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/reports" element={<ApprovedCompanyRoute><CompanySubmissionsPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/submissions" element={<ApprovedCompanyRoute><CompanySubmissionsPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/submissions/:assignmentId" element={<ApprovedCompanyRoute><CompanySubmissionDetailPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/analytics" element={<ApprovedCompanyRoute><CompanyAnalyticsPage /></ApprovedCompanyRoute>} />
+          <Route path="/company/profile" element={<ApprovedCompanyRoute><CompanyProfilePage /></ApprovedCompanyRoute>} />
+          <Route path="/company/settings" element={<ApprovedCompanyRoute><CompanySettingsPage /></ApprovedCompanyRoute>} />
+
+          {/* Dedicated Admin Portal Routes */}
+          <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+          <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboardPage /></AdminRoute>} />
+          <Route path="/admin/analytics" element={<AdminRoute><AdminAnalyticsPage /></AdminRoute>} />
+          <Route path="/admin/candidates" element={<AdminRoute><AdminCandidatesPage /></AdminRoute>} />
+          <Route path="/admin/companies" element={<AdminRoute><AdminCompaniesPage mode="all" /></AdminRoute>} />
+          <Route path="/admin/approvals" element={<AdminRoute><AdminCompaniesPage mode="approvals" /></AdminRoute>} />
+          <Route path="/admin/suspended" element={<AdminRoute><AdminCompaniesPage mode="suspended" /></AdminRoute>} />
+          <Route path="/admin/assessments" element={<AdminRoute><AdminAssessmentsPage /></AdminRoute>} />
+          <Route path="/admin/interviews" element={<AdminRoute><AdminInterviewsPage /></AdminRoute>} />
+          <Route path="/admin/questions" element={<AdminRoute><AdminQuestionsPage /></AdminRoute>} />
+          <Route path="/admin/submissions" element={<AdminRoute><AdminSubmissionsPage /></AdminRoute>} />
+          <Route path="/admin/proctoring" element={<AdminRoute><AdminProctoringPage /></AdminRoute>} />
+          <Route path="/admin/violations" element={<AdminRoute><AdminProctoringPage violationsOnly /></AdminRoute>} />
+          <Route path="/admin/activity" element={<AdminRoute><AdminAuditLogsPage /></AdminRoute>} />
+          <Route path="/admin/audit-logs" element={<AdminRoute><AdminAuditLogsPage /></AdminRoute>} />
+          <Route path="/admin/notifications" element={<AdminRoute><AdminNotificationsPage /></AdminRoute>} />
+          <Route path="/admin/support" element={<AdminRoute><AdminSupportPage /></AdminRoute>} />
+          <Route path="/admin/settings" element={<AdminRoute><AdminSettingsPage /></AdminRoute>} />
+          <Route path="/admin/profile" element={<AdminRoute><AdminProfilePage /></AdminRoute>} />
+          <Route path="/admin/security" element={<AdminRoute><AdminSecurityPage /></AdminRoute>} />
+
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </InterviewProvider>
     </MotionConfig>

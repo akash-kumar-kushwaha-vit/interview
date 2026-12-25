@@ -37,15 +37,14 @@ export default function ReportPage() {
 
     try {
       if (sessionId) {
-        if (!user?.access_token) {
+        if (!user?.email) {
           setError("Please sign in to view your final interview report.");
           setLoading(false);
           return;
         }
-        const headers = { Authorization: `Bearer ${user.access_token}` };
         const res = isViewOnly
-          ? await axios.get(`${backendUrl}/api/interview/reports/${sessionId}`, { headers })
-          : await axios.post(`${backendUrl}/api/interview/sessions/${sessionId}/complete`, {}, { headers });
+          ? await axios.get(`${backendUrl}/api/interview/reports/${sessionId}`, { withCredentials: true })
+          : await axios.post(`${backendUrl}/api/interview/sessions/${sessionId}/complete`, {}, { withCredentials: true });
 
         if (!res.data?.report) {
           throw new Error("Final report data was not returned by the server.");
@@ -58,7 +57,7 @@ export default function ReportPage() {
             await axios.post(
               `${backendUrl}/api/workspaces/assignments/${assignmentId}/submit`,
               { submission: res.data.report },
-              { headers },
+              { withCredentials: true },
             );
           } catch {
             // Assignment endpoint may not exist for practice interviews
@@ -81,7 +80,7 @@ export default function ReportPage() {
 
       setReportData(res.data);
 
-      if (user?.email && user?.access_token) {
+      if (user?.email) {
         try {
           await axios.post(`${backendUrl}/api/auth/save-session`, {
             user_email: user.email,
@@ -91,17 +90,17 @@ export default function ReportPage() {
             results: questionResults || [],
             report: res.data.executive_summary?.performance || res.data.summary || "Session completed successfully.",
           }, {
-            headers: { Authorization: `Bearer ${user.access_token}` },
+            withCredentials: true,
           });
         } catch {
           // Non-fatal fallback
         }
       }
-      if (assignmentId && user?.access_token) {
+      if (assignmentId && user?.email) {
         await axios.post(
           `${backendUrl}/api/workspaces/assignments/${assignmentId}/submit`,
           { submission: res.data },
-          { headers: { Authorization: `Bearer ${user.access_token}` } },
+          { withCredentials: true },
         );
       }
     } catch (err) {
@@ -147,7 +146,7 @@ export default function ReportPage() {
     <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-header)] backdrop-blur-md print:hidden">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link to={user?.role === "candidate" ? "/candidate" : "/"} className="flex items-center gap-2 text-[var(--text-heading)] no-underline font-bold text-sm">
+          <Link to={user?.role === "candidate" ? "/candidate/dashboard" : "/"} className="flex items-center gap-2 text-[var(--text-heading)] no-underline font-bold text-sm">
             <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)]">IV</span>
             <span>IntelliView Pro</span>
           </Link>
