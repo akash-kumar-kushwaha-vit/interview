@@ -1,352 +1,271 @@
 # IntelliView Pro
 
-IntelliView Pro is an AI-powered interview platform built to simulate both HR/behavioral interviews and technical coding interviews. It uses resume analysis, retrieval-augmented generation (RAG), and LLM-based evaluation to personalize the interview flow and generate automated feedback reports.
-
-This project is split into two major parts:
-- Backend: Node.js + Express
-- Frontend: React + Vite
+IntelliView Pro is an enterprise-ready AI interview, coding assessment, and candidate evaluation platform built with **React + Vite** on the frontend, **Node.js + Express** on the backend, **MongoDB Atlas** for cloud persistence, and an optional **Docker sandbox runner** for isolated code execution.
 
 ---
 
-## Why this project exists
+## Architecture Overview
 
-The app is designed to help recruiters, hiring managers, and candidates in a few practical ways:
+```text
+                         +-------------------------------+
+                         |       Amazon CloudFront       |
+                         |   (HTTPS Edge & Custom Domain)|
+                         +---------------+---------------+
+                                         |
+            +----------------------------+----------------------------+
+            | /* (SPA & Static Assets)                                | /api/* & /upload-resume
+            v                                                         v
++-----------------------+                                 +-----------------------+
+|      Amazon S3        |                                 |      Amazon EC2       |
+|  (Private OAC Bucket) |                                 |   Nginx + PM2 (Node)  |
+|    frontend/dist      |                                 | + Docker Code Runner  |
++-----------------------+                                 +-----------+-----------+
+                                                                      |
+                                                                      v
+                                                          +-----------------------+
+                                                          |     MongoDB Atlas     |
+                                                          |   Users, Companies,   |
+                                                          |   Sessions, Resumes,  |
+                                                          |  Audit Logs, Docs     |
+                                                          +-----------------------+
+```
 
-- Upload a resume and extract text from PDF, DOCX, or TXT files
-- Build a candidate profile from the resume using vector storage
-- Ask customized HR and technical interview questions
-- Evaluate answers in real time with AI
-- Run coding-related analysis and follow-up questions
-- Generate a final report with strengths, weaknesses, and improvement plans
+### Core Capabilities
 
-In short, this project acts like a smart interview assistant that can adapt questions based on the resume and previous answers.
-
----
-
-## What technologies are used
-
-### Backend
-- Node.js
-- Express
-- SQLite with better-sqlite3
-- Groq SDK for interview generation and evaluation
-- Google Identity Services verification
-- pdf-parse and mammoth for resume parsing
-- dotenv for environment variables
-
-### Frontend
-- React
-- Vite
-- React Router
-- Axios for API calls
-
-### Core ideas used in the app
-- RAG (Retrieval Augmented Generation): resume text is chunked and stored in a vector database so the system can retrieve relevant context during interviews
-- NLP: behavioral answer analysis and feedback
-- AI orchestration: different model flows are combined for HR questions, technical questions, and report generation
-- Streaming responses: interview questions are streamed to the frontend in real time
+- **Strict Three-Role Isolation**:
+  - **Candidate** (`/candidate/login`, `/candidate/dashboard`): Mock AI interviews, resume-personalized RAG questions, assigned assessments, multi-language coding editor (`Python 3`, `C++17`, `Java 17`), autosaved session recovery, closed-book proctoring warnings, and completed-only Report History.
+  - **Company / Recruiter** (`/company/login`, `/company/register`, `/company/verification`, `/company/dashboard`): Company registration enters `PENDING` verification until approved by an Admin; approved companies create multi-round assessments, coding questions with hidden test cases, candidate assignments, and review reports.
+  - **Admin** (`/admin/login`, `/admin/dashboard`): Platform-wide analytics, company approval/rejection/suspension workflows, candidate account management, audit logs, proctoring logs, notifications, and TOTP Multi-Factor Authentication (MFA). Admin accounts cannot register publicly and are created solely via CLI (`npm run create-admin`).
+- **MongoDB Atlas Persistence (Zero Local Storage)**: All users, company profiles, verification documents, interview sessions, autosaved drafts, resume RAG chunks, coding answers, notifications, and audit logs live in MongoDB Atlas.
+- **JWT + Cookie Security**: Authentication issues signed `HS256` JWTs stored strictly in `HttpOnly` (`iv_session`) cookies paired with double-submit CSRF tokens (`iv_csrf` + `X-CSRF-Token`) and server-enforced RBAC + resource ownership checks. No tokens or sensitive user objects are stored in `localStorage`.
 
 ---
 
-## How the app works
-
-### 1. Resume upload
-A user uploads a resume from the frontend.
-
-Backend flow:
-- File is received by the Express upload endpoint
-- Text is extracted from the file
-- Content is split into chunks
-- Each chunk is stored in the local RAG JSON index
-
-This helps the system later retrieve relevant resume information about the candidate's experience, skills, and role fit.
-
-### 2. Interview session starts
-The frontend opens the interview screen and communicates with the backend.
-
-The backend route handles interview states like:
-- HR round
-- Technical round
-- Follow-up questions
-- Long-term memory and history
-
-The app uses previous interview history and resume context to generate more relevant questions.
-
-### 3. AI-driven interview logic
-The backend uses LLMs to:
-- ask HR/behavioral questions
-- generate technical conceptual questions
-- evaluate candidate answers
-- decide when to move to coding or follow-up rounds
-
-For example:
-- Groq is used for fast conversational flow and evaluation
-- Google GenAI is configured for additional AI workflows
-- Local models via LM Studio can also be used for code analysis/report generation
-
-### 4. Technical evaluation
-For coding rounds, the app can:
-- present a coding problem in the editor
-- analyze submitted code
-- ask conceptual follow-up questions
-- score the candidate's understanding of algorithms, complexity, and clean coding
-- evaluate code written in Python, JavaScript, Java, C++, Go, or Rust
-
-Closed-book proctoring records confirmed tab switches after the existing
-10-second threshold and reports supported screenshot-key attempts for review.
-Browsers do not provide reliable visibility into operating-system screenshots,
-so screenshot monitoring is best-effort and cannot prevent every capture method.
-Raw camera frames are processed locally and are not uploaded or persisted.
-
-### 5. Report generation
-After the interview is complete, the backend produces a structured report with:
-- overall score
-- strengths
-- weaknesses
-- improvement plan
-
-This report is assembled using transcript data, technical critiques, and performance summaries.
-
----
-
-## Main project structure
+## Project Structure
 
 ```text
 interview/
+├── .github/workflows/
+│   └── deploy-aws.yml              # GitHub Actions CI + S3/CloudFront & EC2 auto-deploy
 ├── backend/
 │   ├── package.json
+│   ├── .env.example
+│   ├── scripts/
+│   │   └── createAdmin.js          # Secure CLI to bootstrap the first Admin account
 │   ├── src/
-│   │   ├── app.js
-│   │   ├── ai.js
-│   │   └── db.js
-│   ├── .env
-│   ├── db_data/
-│   └── runner/
-│       ├── compose.yaml
-│       ├── service/
-│       └── sandbox/
-│
+│   │   ├── app.js                  # Express app, auth portals, AI/coding endpoints
+│   │   ├── auth.js                 # JWT, HttpOnly cookies, CSRF, RBAC, MFA, audit helpers
+│   │   ├── db.js                   # MongoDB Atlas client, index & signing secret manager
+│   │   ├── adminRoutes.js          # Admin approval, user management, audit & analytics APIs
+│   │   ├── portalRoutes.js         # Candidate & Company portal APIs
+│   │   └── interviewRoutes.js      # Session recovery, autosave drafts, proctoring & reports
+│   ├── test/                       # Backend integration & unit tests
+│   └── runner/                     # Dockerized sandbox runner for Python 3, C++17, Java 17
+├── deploy/
+│   ├── ec2/
+│   │   ├── bootstrap.sh            # First-time Ubuntu EC2 setup script
+│   │   └── ecosystem.config.cjs    # PM2 production process configuration
+│   └── nginx/
+│       └── intelliview.conf        # Nginx reverse proxy (with SSE streaming support)
 ├── frontend/
 │   ├── package.json
-│   ├── vite.config.js
-│   ├── index.html
-│   └── src/
-│       ├── App.jsx
-│       ├── components/
-│       ├── pages/
-│       ├── store/
-│       └── styles/
-│
+│   ├── .env.example
+│   ├── src/                        # React + Tailwind CSS + Motion + CodeMirror UI
+│   └── tests/                      # Frontend routing & visibility unit tests
 └── README.md
 ```
 
 ---
 
-## Important backend APIs
+## Role Login URLs
 
-The app exposes several APIs via Express.
-
-Examples:
-- `/` - health check
-- `/upload-resume` - upload and store resume content
-- `/api/interview/start-or-followup` - start or continue interview flow
-- `/api/report/generate/{session_id}` - generate report
-- `/api/technical/...` - technical interview supporting endpoints
-- `/api/voice/...` - voice-related endpoints
-- `/api/auth/...` - authentication and user-specific data separation
+| Role | Sign In | Registration / Bootstrap | Post-Login Destination |
+| --- | --- | --- | --- |
+| **Candidate** | `/candidate/login` | `/candidate/register` | `/candidate/dashboard` |
+| **Company** | `/company/login` | `/company/register` | `/company/dashboard` (or `/company/verification` while `PENDING`/`REJECTED`) |
+| **Admin** | `/admin/login` | CLI only (`npm run create-admin`) | `/admin/dashboard` |
 
 ---
 
-## Environment setup
+## Local Development Setup
 
-Create a `.env` file inside the `backend` folder with values similar to:
+### Prerequisites
+- **Node.js 22+** and **npm**
+- **MongoDB Atlas** connection URI (`mongo_db`)
+- Optional: **Docker Desktop** (required only for live coding execution in the isolated sandbox)
 
-```env
-GROQ_API_KEY=your_groq_api_key
-GEMINI_API_KEY=your_google_api_key
-GROQ_MODEL=openai/gpt-oss-120b
+### 1. Configure Environment Variables
+
+Copy the templates:
+
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env.local
 ```
 
-If you want to use local LM Studio for code/report analysis, make sure your local service is running and that the app points to the correct URL.
+Minimum required values in `backend/.env`:
+- `mongo_db`: Your MongoDB Atlas connection string
+- `MONGODB_DB_NAME`: Database name (defaults to `intelliview_pro`)
+- `JWT_SECRET`: Random 32+ character secret (`openssl rand -hex 32`)
+- `GROQ_API_KEY`: API key for AI interview generation and report evaluation
 
----
+### 2. Install Dependencies & Run Locally
 
-## How to run the project
-
-### 1. Backend
 ```bash
-cd interview/backend
+# Terminal 1 — Backend (http://localhost:8000)
+cd backend
 npm install
-npm start
-```
+npm run dev
 
-By default, the backend runs on:
-- http://localhost:8000
-
-### 2. Frontend
-```bash
-cd interview/frontend
+# Terminal 2 — Frontend (http://localhost:5173)
+cd frontend
 npm install
 npm run dev
 ```
 
-The frontend usually runs on:
-- http://localhost:5173
+Optional isolated coding runner (Terminal 3):
 
-## Candidate and company workspaces
-
-The entry page offers separate candidate and company sign-in routes. Accounts can be
-created with email and password or signed in with Google. The backend decides the
-role after authentication; visiting the company sign-in page does not grant recruiter
-access. A candidate can explicitly create a new company workspace, or join an existing
-one using a one-time invitation generated from its Company dashboard.
-
-Set `GOOGLE_CLIENT_ID` in the backend environment and `VITE_GOOGLE_CLIENT_ID` in
-`frontend/.env.local` to the same Google Identity Services client ID when enabling
-Google sign-in. Password authentication remains available without Google credentials.
-The backend verifies Google credentials with Google's token verification endpoint.
-
-Workspace data uses an additive SQLite database at `backend/db_data/workspaces.sqlite3`.
-On startup, existing `backend/db_data/users/*/profile.json` accounts are imported as
-candidate accounts if they are not already present. Existing profile and session files
-are not rewritten by the migration. The database creates company, assessment,
-invitation, and assignment tables and adds submission storage when upgrading an earlier
-workspace database. A local signing key is created at
-`backend/db_data/.workspace_auth_secret`; keep both generated files out of source
-control and preserve the key across deployments so existing sessions remain valid.
-
-Useful routes:
-- `/` - choose a workspace
-- `/candidate/login` and `/company/login` - shared sign-in UI with workspace-specific copy
-- `/candidate` - assigned tests
-- `/company` - company assessments and invitations
-- `/company/setup` - create a new company workspace
-
-Run the backend and frontend using the setup commands above. Backend workspace API
-API checks can be run with `cd interview/backend && npm test`.
-The frontend production bundle can be checked with `cd interview/frontend && npm run build`.
-
-## Coding assessments
-
-Company drafts can configure ordered HR, technical, and coding rounds, round durations
-and evaluation weights, candidate instructions, interviewer settings, availability
-dates, and assessment policies. AI rounds support company-defined prompts and questions;
-candidate-facing configuration omits recruiter-only prompts. Candidates see the round
-sequence and instructions before starting, and required resume uploads are scoped to
-that assignment.
-
-Coding rounds support Python, C++17, and Java 17 questions, sample and hidden test
-cases, and recruiter-only reference solutions.
-Publishing validates each reference solution against every case. Assignments pin the
-published version so later draft edits cannot change an attempt. Candidate runs use
-visible sample cases or custom stdin; submission grades saved answers against hidden
-cases and can be reviewed from **Review submissions** in the Company workspace.
-
-Candidate and reference programs use this execution contract:
-
-- Read input from stdin and write output to stdout.
-- CRLF and CR line endings are normalized to LF before comparison. Spaces and trailing
-  newlines remain significant.
-- The isolated runner supports Python 3, C++17, and Java 17. Compiled languages have a
-  15-second compile limit and all programs have a 3-second execution limit. Each
-  sandbox has 256 MiB memory, half a CPU core, 32 processes, no network, a read-only
-  root filesystem, and ephemeral scratch mounts. C++ binaries run from a separate
-  temporary executable mount; candidate code remains non-root and isolated.
-- Syntax errors, runtime errors, timeouts, output limits, wrong answers, and runner
-  outages are reported separately.
-- Candidate code runs only in ephemeral Docker sandbox containers, never in the Node.js
-  process. The runner service requires access to the Docker socket; keep it on a trusted
-  host and do not expose its port publicly.
-
-Run Docker Desktop with the Linux container engine enabled. In a PowerShell window at
-the repository root, set a private key and start the isolated runner:
-
-```powershell
-$env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
+```bash
+export RUNNER_API_KEY="replace-with-long-random-runner-secret"
 docker compose -f backend/runner/compose.yaml up --build
 ```
 
-In a second PowerShell window, use the same key when starting the Node.js backend:
+Match `RUNNER_URL=http://127.0.0.1:8090` and the same `RUNNER_API_KEY` inside `backend/.env`.
 
-```powershell
-$env:RUNNER_URL = "http://127.0.0.1:8090"
-$env:RUNNER_API_KEY = "replace-with-a-long-random-secret"
-Set-Location backend
-npm install
-npm start
+### 3. Create Your First Admin & Sign In
+
+Public registration cannot create Admin accounts. Run the interactive CLI inside `backend/`:
+
+```bash
+cd backend
+npm run create-admin
 ```
 
-The runner builds `intelliview-coding-sandbox:latest` on startup if the sandbox image
-does not exist. The runner API listens on localhost port 8090. If Docker is stopped or
-the runner environment is missing, Run and Publish report an actionable unavailable
-state; answer autosaves remain stored and submission is not finalized or assigned zero
-marks. Each assessment selects one language for its questions, reference solutions,
-and candidate editor.
+Enter:
+1. Admin full name
+2. Admin email address
+3. Admin password (minimum 12 characters) + confirmation
 
-The SQLite upgrade is additive: it adds assessment instructions/language/version
-metadata, immutable published snapshots, coding questions/test cases, attempt timers
-and scores, and per-question saved answers. Existing accounts, interviews, assessment
-rows, and legacy assignments are preserved. Legacy published assessments without a
-coding version cannot be newly assigned as coding assessments; create a new draft,
-add coding questions, then publish it. Assignments require an existing candidate
-account matching the supplied email address.
+Then open **`/admin/login`** (for example, `http://localhost:5173/admin/login` or `https://<your-cloudfront-domain>/admin/login`) and sign in with that email and password.
 
-Run workspace and coding API tests with:
+---
 
-```powershell
-Set-Location backend
+## Verification & Test Commands
+
+Run from `backend/` (requires Atlas network access in `.env`):
+
+```bash
+cd backend
 npm test
 ```
 
-Build the frontend with:
+Run from `frontend/`:
 
-```powershell
-Set-Location frontend
+```bash
+cd frontend
+npm run lint
 npm run build
+node --test tests/*.test.js
 ```
 
 ---
 
-## Typical flow of the app
+## AWS Production Deployment Guide (EC2 + S3 + CloudFront + GitHub CI/CD)
 
-1. Candidate uploads resume
-2. Resume text is extracted and stored in the local RAG index
-3. Candidate starts interview
-4. HR or technical questions are generated using resume context + LLM
-5. The system tracks history and personalization
-6. Coding and follow-up answers are evaluated
-7. Final report is generated with feedback and score
+Using **Amazon CloudFront** in front of both **Amazon S3** (frontend) and **Amazon EC2** (backend) serves everything under one HTTPS origin. That keeps `HttpOnly` (`iv_session`) and CSRF (`iv_csrf`) cookies same-site (`SameSite=Lax; Secure`) with minimal latency.
 
----
+### Step 1: Prepare MongoDB Atlas
+1. In MongoDB Atlas **Network Access**, whitelist your **EC2 Elastic IP** (and avoid `0.0.0.0/0` in production if possible).
+2. Create a dedicated database user with readWrite access to `intelliview_pro`.
 
-## What makes this project useful
+### Step 2: Provision & Bootstrap EC2 (Backend)
+1. Launch an **Ubuntu 22.04 / 24.04 LTS** EC2 instance (`t3.small` or larger recommended if also running Docker coding sandboxes) and attach an **Elastic IP**.
+2. Security Group Inbound Rules:
+   - `22` (SSH): Your IP + GitHub Actions deploy access
+   - `80` (HTTP) and/or `443` (HTTPS): CloudFront origin access
+3. SSH into EC2 and run the included bootstrap script:
+   ```bash
+   REPO_URL="https://github.com/<your-username>/<your-repo>.git" \
+     bash <(curl -fsSL https://raw.githubusercontent.com/<your-username>/<your-repo>/main/deploy/ec2/bootstrap.sh)
+   ```
+   *(Or clone your repository to `/opt/intelliview-pro` first and run `bash /opt/intelliview-pro/deploy/ec2/bootstrap.sh`.)*
+4. Edit `/opt/intelliview-pro/backend/.env` with your production values:
+   - `NODE_ENV=production`
+   - `TRUST_PROXY=1`
+   - `mongo_db=<your-atlas-uri>`
+   - `JWT_SECRET=<32+-char-random-secret>`
+   - `COOKIE_SAMESITE=lax`
+   - `COOKIE_SECURE=true`
+   - `CORS_ORIGINS=https://<your-cloudfront-domain>` (add your custom domain if attached)
+   - `GROQ_API_KEY`, `GEMINI_API_KEY`, `RUNNER_API_KEY`
+5. Start the backend with PM2 and enable auto-start on reboot:
+   ```bash
+   pm2 start /opt/intelliview-pro/deploy/ec2/ecosystem.config.cjs
+   pm2 save
+   pm2 startup   # Execute the sudo command printed by PM2
+   ```
+6. Verify backend health locally on EC2:
+   ```bash
+   curl -fsS http://127.0.0.1:8000/api/health
+   ```
+7. Create your production Admin account:
+   ```bash
+   cd /opt/intelliview-pro/backend
+   npm run create-admin
+   ```
+8. *(Optional)* Start the Docker sandbox runner on EC2 if assessments include coding problems:
+   ```bash
+   cd /opt/intelliview-pro
+   docker compose -f backend/runner/compose.yaml up -d --build
+   ```
 
-This project is a good example of:
-- AI interview automation
-- resume-aware conversational interviewing
-- RAG-based contextual personalization
-- multi-step AI orchestration
-- end-to-end product flow from resume upload to final report generation
+### Step 3: Create S3 Bucket (Frontend Static Hosting)
+1. Create a private S3 bucket (e.g., `intelliview-pro-frontend`) with **Block All Public Access** enabled.
+2. Do not enable S3 website hosting — CloudFront will access the bucket securely via **Origin Access Control (OAC)**.
 
-It is especially suitable as a learning project or prototype for AI-driven hiring platforms.
+### Step 4: Configure CloudFront Distribution (Unified Edge)
+1. **Origin 1 (Default — S3)**:
+   - Origin domain: `<your-s3-bucket>.s3.<region>.amazonaws.com`
+   - Origin access: **Origin Access Control (OAC)** (apply the generated S3 bucket policy to allow CloudFront read access)
+   - Default root object: `index.html`
+   - **Custom Error Responses** (required for React Router SPA routes such as `/candidate/dashboard`, `/company/login`, `/admin/login`):
+     - `403 Forbidden` -> Customize Error Response -> Response page path `/index.html`, HTTP Response Code `200`
+     - `404 Not Found` -> Customize Error Response -> Response page path `/index.html`, HTTP Response Code `200`
+2. **Origin 2 (API — EC2)**:
+   - Origin domain: Your EC2 public DNS (`ec2-xx-xx-xx-xx.compute.amazonaws.com` or `api.yourdomain.com`)
+   - Protocol: `HTTP Only` port `80` (or `HTTPS Only` port `443` if you configure TLS with Certbot on EC2)
+   - Increase origin response timeout if needed (`60s` recommended for AI evaluation/report endpoints)
+3. **Cache Behaviors for Origin 2 (EC2)** — add both behaviors above Default (`*`):
+   - Path pattern 1: `/api/*`
+   - Path pattern 2: `/upload-resume`
+   - Allowed HTTP methods: `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`
+   - Cache policy: `CachingDisabled`
+   - Origin request policy: `AllViewerExceptHostHeader` *(forwards `Cookie`, `X-CSRF-Token`, `Content-Type`, and client headers)*
+4. Update `CORS_ORIGINS` in `/opt/intelliview-pro/backend/.env` to match your CloudFront HTTPS URL (`https://<id>.cloudfront.net`), then run `pm2 reload intelliview-backend --update-env`.
 
----
+### Step 5: Enable GitHub Actions Auto-Deploy (`.github/workflows/deploy-aws.yml`)
 
-## Notes
+Every push to `main` automatically runs lint, tests, frontend build, syncs `frontend/dist` to S3, invalidates CloudFront cache, and updates + reloads the backend on EC2.
 
-This project is a prototype and is not a production-grade hiring system out of the box. Some parts are experimental and may depend on external APIs or local tooling like LM Studio.
+Add the following **Repository Secrets** (`GitHub Repo -> Settings -> Secrets and variables -> Actions -> Secrets`):
 
-If you want to improve it further, the next steps could be:
-- database persistence for interviews
-- user authentication and session management
-- secure API key management
-- better scoring models
-- no-code admin dashboard for recruiters
+| Secret Name | Value |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID` | IAM user access key with S3 (`PutObject`, `ListBucket`, `DeleteObject`) + CloudFront (`CreateInvalidation`) permissions |
+| `AWS_SECRET_ACCESS_KEY` | IAM secret key |
+| `AWS_REGION` | AWS region of your S3 bucket (e.g., `ap-south-1`, `us-east-1`) |
+| `S3_BUCKET_NAME` | Target S3 bucket name |
+| `CLOUDFRONT_DISTRIBUTION_ID` | CloudFront distribution ID |
+| `EC2_HOST` | EC2 Elastic IP or public hostname |
+| `EC2_USER` | SSH username (e.g., `ubuntu`) |
+| `EC2_SSH_KEY` | Private SSH key (`.pem`) authorized on EC2 (`~/.ssh/authorized_keys`) |
 
----
+Optional **Repository Variables** (`Actions -> Variables`):
 
-## Summary
+| Variable Name | Value |
+| --- | --- |
+| `VITE_BACKEND_URL` | Leave empty (`""`) for unified CloudFront `/api/*` routing, or set `https://api.yourdomain.com` if hosting API separately |
+| `VITE_GOOGLE_CLIENT_ID` | Google Identity Services client ID (if enabling Google Sign-In) |
+| `EC2_APP_DIR` | Repository path on EC2 (defaults to `/opt/intelliview-pro`) |
 
-IntelliView Pro combines resume parsing, vector search, AI conversation, coding analysis, and report generation to create a smart interview assistant for modern hiring workflows.
-
-It is useful because it transforms a normal interview process into a personalized, data-driven, AI-assisted experience.
+*(Note: After deploying the Nginx config changes in `deploy/nginx/intelliview.conf`, if you modify Nginx later, sync it on EC2 with `sudo cp /opt/intelliview-pro/deploy/nginx/intelliview.conf /etc/nginx/sites-available/intelliview && sudo nginx -t && sudo systemctl reload nginx`.)*

@@ -56,7 +56,27 @@ const port = Number(process.env.PORT || 8000);
 const supportedAssessmentLanguages = new Set(["python", "cpp", "java"]);
 const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, keyPrefix: "auth" });
 
-app.use(cors({ origin: true, credentials: true }));
+const trustProxyValue = process.env.TRUST_PROXY !== undefined
+  ? Number(process.env.TRUST_PROXY)
+  : (process.env.NODE_ENV === "production" ? 1 : 0);
+if (trustProxyValue > 0) {
+  app.set("trust proxy", trustProxyValue);
+}
+
+const allowedCorsOrigins = String(process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((item) => item.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedCorsOrigins.length === 0 || allowedCorsOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error("CORS origin not allowed."));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "4mb" }));
 
 function readAssessmentConfiguration(raw, assessment = {}) {
@@ -225,6 +245,12 @@ async function handleResetPassword(req, res, portal) {
 
 app.get("/", (req, res) => {
   res.json({ status: "online", message: "IntelliView Pro Backend is running.", active_modules: ["RAG", "NLP", "Voice", "Technical Evaluation"] });
+});
+
+app.get("/api/health", async (req, res) => {
+  const db = await getDb();
+  await db.command({ ping: 1 });
+  res.json({ status: "online", database: "mongodb_atlas" });
 });
 
 // Auth Portals

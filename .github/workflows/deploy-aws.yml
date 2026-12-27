@@ -1,0 +1,138 @@
+name: Deploy IntelliView Pro to AWS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-aws-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-frontend:
+    name: Verify & Build Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: node --test tests/*.test.js
+
+      - name: Build production bundle
+        env:
+          VITE_BACKEND_URL: ${{ vars.VITE_BACKEND_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 3
+
+  verify-backend:
+    name: Verify Backend Syntax & Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci
+      - run: node --check src/app.js && node --check scripts/createAdmin.js
+      - run: node --test test/finalReportValidation.test.js
+
+  deploy-frontend:
+    name: Deploy Frontend to S3 & CloudFront
+    needs:
+      - verify-frontend
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Upload hashed static assets to S3 (long cache)
+        run: |
+          aws s3 sync frontend-dist "s3://${{ secrets.S3_BUCKET_NAME }}" \
+            --delete \
+            --exclude "index.html" \
+            --cache-control "public, max-age=31536000, immutable"
+
+      - name: Upload index.html to S3 (no cache)
+        run: |
+          aws s3 cp frontend-dist/index.html "s3://${{ secrets.S3_BUCKET_NAME }}/index.html" \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --content-type "text/html; charset=utf-8"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
+            --paths "/*"
+
+  deploy-backend:
+    name: Deploy Backend to EC2
+    needs:
+      - verify-backend
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy latest code to EC2 over SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_APP_DIR: ${{ vars.EC2_APP_DIR || '/opt/intelliview-pro' }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_deploy_key
+          chmod 600 ~/.ssh/ec2_deploy_key
+          ssh -i ~/.ssh/ec2_deploy_key -o StrictHostKeyChecking=accept-new "${EC2_USER}@${EC2_HOST}" bash -s <<EOF
+            set -euo pipefail
+            cd "${EC2_APP_DIR}"
+            git fetch origin main
+            git checkout main
+            git reset --hard origin/main
+            cd backend
+            npm ci --omit=dev
+            if pm2 describe intelliview-backend >/dev/null 2>&1; then
+              pm2 reload "${EC2_APP_DIR}/deploy/ec2/ecosystem.config.cjs" --update-env
+            else
+              pm2 start "${EC2_APP_DIR}/deploy/ec2/ecosystem.config.cjs"
+              pm2 save
+            fi
+            sleep 3
+            curl -fsS http://127.0.0.1:8000/api/health
+          EOF
+          rm -f ~/.ssh/ec2_deploy_key

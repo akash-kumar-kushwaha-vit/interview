@@ -88,30 +88,38 @@ export function parseCookies(cookieHeader) {
   return cookies;
 }
 
-export function setAuthCookies(res, token) {
+function resolveCookieOptions(resSecret = false) {
   const isProd = process.env.NODE_ENV === "production";
+  const sameSiteRaw = String(process.env.COOKIE_SAMESITE || "lax").trim().toLowerCase();
+  const sameSite = ["lax", "strict", "none"].includes(sameSiteRaw) ? sameSiteRaw : "lax";
+  const secureEnv = String(process.env.COOKIE_SECURE || "").trim().toLowerCase();
+  const secure = sameSite === "none"
+    ? true
+    : (secureEnv === "true" ? true : secureEnv === "false" ? false : isProd);
+  return {
+    httpOnly: Boolean(resSecret),
+    sameSite,
+    secure,
+    path: "/",
+  };
+}
+
+export function setAuthCookies(res, token) {
   const csrfToken = crypto.randomBytes(24).toString("base64url");
   res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: isProd,
+    ...resolveCookieOptions(true),
     maxAge: SESSION_TTL_SECONDS * 1000,
-    path: "/",
   });
   res.cookie(CSRF_COOKIE_NAME, csrfToken, {
-    httpOnly: false,
-    sameSite: "lax",
-    secure: isProd,
+    ...resolveCookieOptions(false),
     maxAge: SESSION_TTL_SECONDS * 1000,
-    path: "/",
   });
   return csrfToken;
 }
 
 export function clearAuthCookies(res) {
-  const isProd = process.env.NODE_ENV === "production";
-  res.clearCookie(SESSION_COOKIE_NAME, { httpOnly: true, sameSite: "lax", secure: isProd, path: "/" });
-  res.clearCookie(CSRF_COOKIE_NAME, { httpOnly: false, sameSite: "lax", secure: isProd, path: "/" });
+  res.clearCookie(SESSION_COOKIE_NAME, resolveCookieOptions(true));
+  res.clearCookie(CSRF_COOKIE_NAME, resolveCookieOptions(false));
 }
 
 export async function getUserRecordByEmail(email, dbOverride = null) {

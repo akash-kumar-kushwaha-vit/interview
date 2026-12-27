@@ -46,7 +46,12 @@ export const InterviewProvider = ({ children }) => {
 
   const [interviewType, setInterviewType] = useState("hr");
   const [currentQuestionId, setCurrentQuestionId] = useState("hr_1");
-  const [backendUrl, setBackendUrl] = useState(import.meta.env.VITE_BACKEND_URL || "http://localhost:8000");
+  const [backendUrl, setBackendUrl] = useState(() => {
+    const raw = import.meta.env.VITE_BACKEND_URL !== undefined
+      ? String(import.meta.env.VITE_BACKEND_URL).trim()
+      : "http://localhost:8000";
+    return raw.replace(/\/+$/, "");
+  });
   const [lmStudioUrl, setLmStudioUrl] = useState("http://localhost:1234");
   const [history, setHistory] = useState([]);
   const [technicalCritiques, setTechnicalCritiques] = useState([]);
