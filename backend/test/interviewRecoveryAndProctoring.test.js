@@ -494,3 +494,198 @@ test("candidate and recruiter APIs enforce workspace roles", async () => {
   assert.equal((await api(`/api/workspaces/assignments/${assignmentId}/coding/answers/fixture-coding-question`, { method: "PUT", token: candidateToken, body: { code: "print(input())" } })).status, 200);
   assert.equal((await api("/api/workspaces/assignments", { token: recruiterToken })).status, 403);
 });
+
+test("5-warning proctoring termination, UTC assignment scheduling enforcement, and session reuse", async () => {
+  const candSession = makeSession();
+  await api("/api/auth/candidate/register", {
+    method: "POST",
+    token: candSession,
+    body: { name: "Schedule Candidate", email: "sched-cand@example.test", password: "Password1234" },
+  });
+
+  // Session reuse_existing avoids duplicate active mock sessions
+  const s1 = await api("/api/interview/sessions", {
+    method: "POST",
+    token: candSession,
+    body: { interview_type: "hr", job_role: "Backend Engineer", is_closed_book: true },
+  });
+  assert.equal(s1.status, 201);
+  assert.equal(s1.data.warning_limit, 5);
+  assert.ok(Number.isFinite(s1.data.server_now));
+
+  const s1Reused = await api("/api/interview/sessions", {
+    method: "POST",
+    token: candSession,
+    body: { interview_type: "hr", job_role: "Backend Engineer", is_closed_book: true, reuse_existing: true },
+  });
+  assert.equal(s1Reused.data.id, s1.data.id);
+
+  // Reach 5 warnings across tab-switch, face_missing, multiple_faces, and devtools_shortcut
+  await api(`/api/interview/sessions/${s1.data.id}/tab-warnings`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "warn-tab-1", hidden_duration_ms: 12000 },
+  });
+  await api(`/api/interview/sessions/${s1.data.id}/proctoring-events`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "warn-face-2", episode_id: "warn-face-ep-2", event_type: "FACE_MISSING", duration_ms: 61000, contributes_warning: true },
+  });
+  await api(`/api/interview/sessions/${s1.data.id}/proctoring-events`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "warn-multi-3", episode_id: "warn-multi-ep-3", event_type: "MULTIPLE_FACES", duration_ms: 0, contributes_warning: true },
+  });
+  // Window blur logs telemetry without incrementing warning count
+  const blurEvt = await api(`/api/interview/sessions/${s1.data.id}/proctoring-events`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "blur-log-1", episode_id: "blur-log-ep-1", event_type: "WINDOW_BLUR", duration_ms: 0 },
+  });
+  assert.equal(blurEvt.data.warning_count, 3);
+  assert.equal(blurEvt.data.cancelled, false);
+
+  await api(`/api/interview/sessions/${s1.data.id}/proctoring-events`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "warn-dev-4", episode_id: "warn-dev-ep-4", event_type: "DEVTOOLS_SHORTCUT", contributes_warning: true },
+  });
+  const fifthWarning = await api(`/api/interview/sessions/${s1.data.id}/tab-warnings`, {
+    method: "POST",
+    token: candSession,
+    body: { event_id: "warn-tab-5", hidden_duration_ms: 15000 },
+  });
+  assert.equal(fifthWarning.status, 200);
+  assert.equal(fifthWarning.data.warning_count, 5);
+  assert.equal(fifthWarning.data.warning_limit, 5);
+  assert.equal(fifthWarning.data.cancelled, true);
+
+  const terminatedSession = await api(`/api/interview/sessions/${s1.data.id}`, { token: candSession });
+  assert.equal(terminatedSession.data.status, "cancelled");
+  assert.equal((await api(`/api/interview/sessions/${s1.data.id}/draft`, {
+    method: "PUT",
+    token: candSession,
+    body: { answer_draft: "post-termination edit" },
+  })).status, 409);
+
+  // Assessment Scheduling enforcement on backend
+  const compSession = makeSession();
+  const compReg = await api("/api/auth/company/register", {
+    method: "POST",
+    token: compSession,
+    body: {
+      company_name: "Schedule Co",
+      official_email: "sched-comp@example.test",
+      recruiter_name: "Sched Recruiter",
+      industry: "Tech",
+      location: "UTC",
+      description: "Testing UTC schedules.",
+      password: "Password1234",
+      confirm_password: "Password1234",
+    },
+  });
+  assert.equal(compReg.status, 201);
+  const { getDb } = await import("../src/db.js");
+  const db = await getDb();
+  await db.collection("companies").updateOne({ id: compReg.data.user.company_id }, { $set: { verification_status: "APPROVED" } });
+
+  const draft = await api("/api/workspaces/assessments", {
+    method: "POST",
+    token: compSession,
+    body: { title: "Scheduled Coding Exam", description: "UTC window validation test" },
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const futureStartIso = new Date((nowSec + 3600) * 1000).toISOString();
+  const futureEndIso = new Date((nowSec + 7200) * 1000).toISOString();
+  const versionId = crypto.randomUUID();
+  const assignmentId = crypto.randomUUID();
+  const snapshot = {
+    title: "Scheduled Coding Exam",
+    description: "UTC window validation test",
+    instructions: "Stay within the scheduled window.",
+    duration_minutes: 60,
+    language: "python",
+    configuration: {
+      job_role: "Software Engineer",
+      start_at: futureStartIso,
+      expires_at: futureEndIso,
+      rounds: [{ type: "coding", enabled: true, order: 0, duration_minutes: 60, weight: 100 }],
+      policy: { resume_required: false, tab_monitoring: true, warning_threshold: 5 },
+    },
+    questions: [{ id: "sched-q1", position: 0, title: "Sum", statement: "Add two numbers.", input_format: "", output_format: "", constraints: "", starter_code: "", marks: 100, test_cases: [] }],
+  };
+  await db.collection("assessments").updateOne(
+    { id: draft.data.id },
+    { $set: { status: "published", current_version_id: versionId, configuration_json: JSON.stringify(snapshot.configuration) } },
+  );
+  await db.collection("assessment_versions").insertOne({
+    id: versionId,
+    assessment_id: draft.data.id,
+    version_number: 1,
+    snapshot_json: JSON.stringify(snapshot),
+    created_at: nowSec,
+  });
+  await db.collection("assignments").insertOne({
+    id: assignmentId,
+    assessment_id: draft.data.id,
+    candidate_email: "sched-cand@example.test",
+    status: "assigned",
+    submission_json: null,
+    version_id: versionId,
+    started_at: null,
+    expires_at: null,
+    submitted_at: null,
+    score: null,
+    result_json: null,
+    interview_session_id: null,
+    active_round_index: 0,
+    completed_rounds_json: "[]",
+    created_at: nowSec,
+    updated_at: nowSec,
+  });
+
+  // Candidate cannot start upcoming assessment before start_at
+  const upcomingList = await api("/api/workspaces/assignments", { token: candSession });
+  assert.equal(upcomingList.data[0].schedule_status, "upcoming");
+  assert.equal(upcomingList.data[0].can_start, false);
+  assert.equal((await api(`/api/workspaces/assignments/${assignmentId}/start`, { method: "POST", token: candSession })).status, 409);
+
+  // Candidate cannot edit company schedule
+  assert.equal((await api(`/api/workspaces/assessments/${draft.data.id}/schedule`, {
+    method: "PATCH",
+    token: candSession,
+    body: { start_at: new Date((nowSec - 60) * 1000).toISOString(), expires_at: futureEndIso },
+  })).status, 403);
+
+  // Company cannot save inverted schedule (expiry <= start)
+  assert.equal((await api(`/api/workspaces/assessments/${draft.data.id}/schedule`, {
+    method: "PATCH",
+    token: compSession,
+    body: { start_at: futureEndIso, expires_at: futureStartIso },
+  })).status, 422);
+
+  // Company updates schedule to currently open window closing in 15 minutes
+  const openStartIso = new Date((nowSec - 60) * 1000).toISOString();
+  const shortEndSec = nowSec + 900;
+  const openEndIso = new Date(shortEndSec * 1000).toISOString();
+  const reschedOpen = await api(`/api/workspaces/assessments/${draft.data.id}/schedule`, {
+    method: "PATCH",
+    token: compSession,
+    body: { start_at: openStartIso, expires_at: openEndIso },
+  });
+  assert.equal(reschedOpen.status, 200);
+  assert.equal(reschedOpen.data.schedule_status, "open");
+
+  // Starting 60m assessment inside window closing in 15m caps attempt deadline at schedule expiry
+  const started = await api(`/api/workspaces/assignments/${assignmentId}/start`, { method: "POST", token: candSession });
+  assert.equal(started.status, 200);
+  assert.ok(started.data.expires_at <= shortEndSec + 1);
+
+  // Company cancels assessment & blocks unassigned/expired starts
+  const cancelledResp = await api(`/api/workspaces/assessments/${draft.data.id}/cancel`, {
+    method: "POST",
+    token: compSession,
+  });
+  assert.equal(cancelledResp.status, 200);
+  assert.equal(cancelledResp.data.status, "cancelled");
+});

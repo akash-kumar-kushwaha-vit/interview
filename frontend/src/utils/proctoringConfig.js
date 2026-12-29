@@ -1,11 +1,11 @@
 export const proctoringConfig = {
   faceMissingThresholdMs: 60_000,
   faceMissingGraceMs: 1_500,
-  faceRecoveryThresholdMs: 2_000,
-  multipleFaceThresholdMs: 3_000,
+  faceRecoveryThresholdMs: 1_000,
+  multipleFaceThresholdMs: 0,
   tabSwitchThresholdMs: 10_000,
-  maxWarnings: 8,
-  detectionIntervalMs: 300,
+  maxWarnings: 5,
+  detectionIntervalMs: 350,
   minimumFaceConfidence: 0.6,
 };
 

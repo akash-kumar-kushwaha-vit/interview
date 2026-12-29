@@ -4,48 +4,79 @@ import { createClosedBookTracker } from "../utils/closedBookVisibility";
 
 export function useClosedBookVisibility({
   active,
-  sessionId,
+  sessionId = null,
+  assignmentId = null,
   backendUrl,
   isAuthenticated = false,
   accessToken = "",
   initialWarningCount = 0,
+  onWarningCountChange = null,
+  onTerminated = null,
 }) {
   const [warningCount, setWarningCount] = useState(initialWarningCount);
   const [bannerVisible, setBannerVisible] = useState(false);
   const [failedWarning, setFailedWarning] = useState(null);
   const [retrying, setRetrying] = useState(false);
+  const [tabHidden, setTabHidden] = useState(false);
 
   const authReady = Boolean(isAuthenticated || accessToken);
-  const sessionRef = useRef({ sessionId, backendUrl, accessToken, authReady });
-  sessionRef.current = { sessionId, backendUrl, accessToken, authReady };
+  const sessionRef = useRef({ sessionId, assignmentId, backendUrl, accessToken, authReady });
+  sessionRef.current = { sessionId, assignmentId, backendUrl, accessToken, authReady };
+
+  const callbacksRef = useRef({ onWarningCountChange, onTerminated });
+  callbacksRef.current = { onWarningCountChange, onTerminated };
 
   const pendingRevealRef = useRef(false);
   const inFlightEventsRef = useRef(new Set());
 
   useEffect(() => {
     setWarningCount(Number(initialWarningCount || 0));
-  }, [initialWarningCount, sessionId]);
+  }, [initialWarningCount, sessionId, assignmentId]);
 
   const persistWarning = useCallback(async ({ eventId, hiddenDurationMs, showImmediately }) => {
     const current = sessionRef.current;
-    if (!current.sessionId || !current.authReady) return;
+    if ((!current.sessionId && !current.assignmentId) || !current.authReady) return;
     if (inFlightEventsRef.current.has(eventId)) return;
     inFlightEventsRef.current.add(eventId);
 
-    try {
-      const response = await axios.post(
-        `${current.backendUrl}/api/interview/sessions/${current.sessionId}/tab-warnings`,
-        {
+    const url = current.sessionId
+      ? `${current.backendUrl}/api/interview/sessions/${current.sessionId}/tab-warnings`
+      : `${current.backendUrl}/api/workspaces/assignments/${current.assignmentId}/proctoring-events`;
+    const body = current.sessionId
+      ? {
           event_id: eventId,
           hidden_duration_ms: Math.round(hiddenDurationMs),
-        },
-        {
-          withCredentials: true,
-          ...(current.accessToken ? { headers: { Authorization: `Bearer ${current.accessToken}` } } : {}),
-        },
-      );
-      setWarningCount(Number(response.data.warning_count || 0));
+        }
+      : {
+          event_id: eventId,
+          episode_id: eventId,
+          event_type: "TAB_SWITCH",
+          duration_ms: Math.round(hiddenDurationMs),
+          contributes_warning: true,
+          event_status: "confirmed",
+          metadata: { source: "page_visibility_api" },
+        };
+
+    try {
+      const response = await axios.post(url, body, {
+        withCredentials: true,
+        ...(current.accessToken ? { headers: { Authorization: `Bearer ${current.accessToken}` } } : {}),
+      });
+      const nextCount = Number(response.data.warning_count || 0);
+      setWarningCount(nextCount);
+      callbacksRef.current.onWarningCountChange?.(nextCount, response.data);
       setFailedWarning((prev) => (prev?.eventId === eventId ? null : prev));
+
+      if (response.data.cancelled) {
+        pendingRevealRef.current = false;
+        setBannerVisible(false);
+        callbacksRef.current.onTerminated?.(
+          response.data.cancellation_reason || "Assessment terminated: reached maximum warning limit.",
+          response.data,
+        );
+        return;
+      }
+
       if (showImmediately || document.visibilityState === "visible") {
         pendingRevealRef.current = false;
         setBannerVisible(true);
@@ -79,8 +110,10 @@ export function useClosedBookVisibility({
   persistRef.current = persistWarning;
 
   useEffect(() => {
-    if (!active || !sessionId || !authReady) {
+    const hasTarget = Boolean(sessionId || assignmentId);
+    if (!active || !hasTarget || !authReady) {
       pendingRevealRef.current = false;
+      setTabHidden(false);
       return undefined;
     }
 
@@ -103,9 +136,11 @@ export function useClosedBookVisibility({
       },
     });
 
+    setTabHidden(document.visibilityState === "hidden");
     tracker.setActive(true, document.visibilityState);
 
     const onVisibilityChange = () => {
+      setTabHidden(document.visibilityState === "hidden");
       tracker.handleVisibilityChange(document.visibilityState);
       if (document.visibilityState === "visible" && pendingRevealRef.current) {
         pendingRevealRef.current = false;
@@ -118,7 +153,21 @@ export function useClosedBookVisibility({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       tracker.dispose();
     };
-  }, [active, sessionId, authReady]);
+  }, [active, sessionId, assignmentId, authReady]);
+
+  // Automatically flush any queued warning once network reconnects
+  useEffect(() => {
+    if (!active || !failedWarning) return undefined;
+    const onOnline = () => {
+      persistRef.current({
+        eventId: failedWarning.eventId,
+        hiddenDurationMs: failedWarning.hiddenDurationMs,
+        showImmediately: document.visibilityState === "visible",
+      });
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [active, failedWarning]);
 
   const retryFailedWarning = useCallback(async () => {
     if (!failedWarning || retrying) return;
@@ -135,12 +184,14 @@ export function useClosedBookVisibility({
   }, [failedWarning, retrying]);
 
   const dismissBanner = useCallback(() => {
+    pendingRevealRef.current = false;
     setBannerVisible(false);
   }, []);
 
   return {
     warningCount,
     bannerVisible,
+    tabHidden,
     failedWarning,
     retrying,
     retryFailedWarning,

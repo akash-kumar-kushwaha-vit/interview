@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 
 export function useProctoringEvents({
@@ -9,6 +9,8 @@ export function useProctoringEvents({
   isAuthenticated = false,
   accessToken = "",
   initialWarningCount = 0,
+  onWarningCountChange = null,
+  onTerminated = null,
 }) {
   const [warningCount, setWarningCount] = useState(initialWarningCount);
   const [failedEvent, setFailedEvent] = useState(null);
@@ -16,6 +18,13 @@ export function useProctoringEvents({
   const authReady = Boolean(isAuthenticated || accessToken);
   const contextRef = useRef({ sessionId, assignmentId, backendUrl, accessToken, authReady });
   contextRef.current = { sessionId, assignmentId, backendUrl, accessToken, authReady };
+
+  const callbacksRef = useRef({ onWarningCountChange, onTerminated });
+  callbacksRef.current = { onWarningCountChange, onTerminated };
+
+  useEffect(() => {
+    setWarningCount(Number(initialWarningCount || 0));
+  }, [initialWarningCount, sessionId, assignmentId]);
 
   const persistEvent = useCallback(async ({
     eventId,
@@ -51,8 +60,16 @@ export function useProctoringEvents({
           ...(context.accessToken ? { headers: { Authorization: `Bearer ${context.accessToken}` } } : {}),
         },
       );
-      setWarningCount(Number(response.data.warning_count || 0));
+      const nextCount = Number(response.data.warning_count || 0);
+      setWarningCount(nextCount);
+      callbacksRef.current.onWarningCountChange?.(nextCount, response.data);
       setFailedEvent((previous) => (previous?.eventId === eventId ? null : previous));
+      if (response.data.cancelled) {
+        callbacksRef.current.onTerminated?.(
+          response.data.cancellation_reason || "Assessment terminated: reached maximum proctoring warning limit.",
+          response.data,
+        );
+      }
       return response.data;
     } catch (error) {
       if (error.response?.status !== 409) {
@@ -68,6 +85,15 @@ export function useProctoringEvents({
     if (!failedEvent) return;
     await persistEvent(failedEvent);
   }, [failedEvent, persistEvent]);
+
+  useEffect(() => {
+    if (!active || !failedEvent) return undefined;
+    const onOnline = () => {
+      persistEvent(failedEvent);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [active, failedEvent, persistEvent]);
 
   return { warningCount, persistEvent, failedEvent, retryFailedEvent, setWarningCount };
 }

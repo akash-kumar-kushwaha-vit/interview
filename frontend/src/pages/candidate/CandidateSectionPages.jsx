@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { Code2, FileText, Mic, Save, UploadCloud, User } from "lucide-react";
+import { CalendarClock, Code2, FileText, Mic, Save, UploadCloud, User } from "lucide-react";
 import { toast } from "sonner";
 import { useInterview } from "../../store/interviewStore";
 import { CandidateLayout } from "../../components/layouts/PortalLayouts";
@@ -14,6 +14,7 @@ import {
   SkeletonLoader,
   StatusBadge,
 } from "../../components/ui/AnimatedPrimitives";
+import { computeClientScheduleState, formatCountdown, formatLocalDateTime } from "../../utils/scheduleTime";
 import LandingPage from "../LandingPage";
 
 const EMPTY_HEADERS = {};
@@ -32,13 +33,28 @@ export function CandidateAssessmentsPage() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     axios.get(`${backendUrl}/api/candidate/assessments`, { headers, withCredentials: true })
-      .then((res) => setRows(Array.isArray(res.data) ? res.data : []))
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setRows(list);
+        if (list[0]?.server_now) {
+          setServerOffsetMs(Number(list[0].server_now) * 1000 - Date.now());
+        }
+      })
       .catch((err) => setError(err.response?.data?.detail || "Unable to load assigned assessments."))
       .finally(() => setLoading(false));
   }, [backendUrl, headers]);
+
+  const serverNowMs = nowTick + serverOffsetMs;
 
   return (
     <CandidateLayout breadcrumbs={[{ label: "Assigned Assessments" }]}>
@@ -59,22 +75,64 @@ export function CandidateAssessmentsPage() {
           />
         ) : (
           <div className="space-y-3">
-            {rows.map((item) => (
-              <AnimatedCard key={item.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base font-semibold text-[var(--text-heading)]">{item.title}</h2>
-                    <StatusBadge status={item.status} />
+            {rows.map((item) => {
+              const sched = computeClientScheduleState(item, serverNowMs);
+              const isSubmitted = item.status === "submitted";
+              const isCancelled = item.status === "cancelled";
+              const badgeStatus = isSubmitted
+                ? "submitted"
+                : isCancelled
+                  ? "cancelled"
+                  : item.status === "in_progress"
+                    ? "in_progress"
+                    : sched.status === "upcoming"
+                      ? "upcoming"
+                      : sched.status === "expired"
+                        ? "expired"
+                        : "assigned";
+              const blockedStart = item.status === "assigned" && !sched.canStart;
+              return (
+                <AnimatedCard key={item.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold text-[var(--text-heading)]">{item.title}</h2>
+                      <StatusBadge status={badgeStatus} />
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {item.company} · {item.duration_minutes || 60} min
+                    </p>
+                    {(item.schedule_start_at || item.schedule_expires_at) && (
+                      <p className="text-xs text-[var(--text-muted)] inline-flex flex-wrap items-center gap-1.5">
+                        <CalendarClock size={12} aria-hidden="true" />
+                        <span>
+                          {item.schedule_start_at ? `Opens: ${formatLocalDateTime(item.schedule_start_at)}` : "Open immediately"}
+                          {item.schedule_expires_at ? ` · Closes: ${formatLocalDateTime(item.schedule_expires_at)}` : ""}
+                        </span>
+                      </p>
+                    )}
+                    {item.status === "assigned" && sched.status === "upcoming" && (
+                      <p className="text-xs font-medium text-[var(--yellow-text)]">
+                        Starts in {formatCountdown(sched.startsInSec)}
+                      </p>
+                    )}
+                    {isCancelled && item.cancellation_reason && (
+                      <p className="text-xs text-[var(--red-text)]">{item.cancellation_reason}</p>
+                    )}
                   </div>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {item.company} · {item.duration_minutes || 60} min
-                  </p>
-                </div>
-                <Link className="btn-primary btn-sm w-auto shrink-0" to={`/candidate/assignments/${encodeURIComponent(item.id)}`}>
-                  {item.status === "submitted" ? "View summary" : item.status === "in_progress" ? "Continue" : "Open assessment"}
-                </Link>
-              </AnimatedCard>
-            ))}
+                  {isCancelled ? (
+                    <span className="btn-ghost btn-sm opacity-60 cursor-not-allowed shrink-0">Cancelled</span>
+                  ) : blockedStart ? (
+                    <button type="button" className="btn-ghost btn-sm shrink-0" disabled>
+                      {sched.status === "upcoming" ? `Starts in ${formatCountdown(sched.startsInSec)}` : "Expired"}
+                    </button>
+                  ) : (
+                    <Link className="btn-primary btn-sm w-auto shrink-0" to={`/candidate/assignments/${encodeURIComponent(item.id)}`}>
+                      {isSubmitted ? "View summary" : item.status === "in_progress" ? "Continue" : "Open assessment"}
+                    </Link>
+                  )}
+                </AnimatedCard>
+              );
+            })}
           </div>
         )}
       </AnimatedPage>

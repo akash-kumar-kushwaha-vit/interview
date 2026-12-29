@@ -139,9 +139,9 @@ export function AnimatedCounter({ value, suffix = "", duration = 700 }) {
 export function StatusBadge({ status, label, tone }) {
   const resolvedTone = tone || (() => {
     const s = String(status || "").toLowerCase();
-    if (["published", "submitted", "completed", "passed", "ready", "detected", "hire", "strong hire"].includes(s)) return "success";
-    if (["draft", "assigned", "pending", "warning", "partial", "return"].includes(s)) return "warning";
-    if (["failed", "error", "wrong_answer", "runtime_error", "syntax_error", "compilation_error", "timeout", "multiple"].includes(s)) return "danger";
+    if (["published", "submitted", "completed", "passed", "ready", "detected", "hire", "strong hire", "open", "always_open"].includes(s)) return "success";
+    if (["draft", "assigned", "pending", "warning", "partial", "return", "upcoming"].includes(s)) return "warning";
+    if (["failed", "error", "wrong_answer", "runtime_error", "syntax_error", "compilation_error", "timeout", "multiple", "expired", "cancelled", "terminated", "rejected", "suspended"].includes(s)) return "danger";
     if (["in_progress", "active", "reviewed"].includes(s)) return "accent";
     return "neutral";
   })();

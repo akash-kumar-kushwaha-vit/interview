@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Award,
   Briefcase,
+  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -18,6 +19,7 @@ import {
   TrendingUp,
   UserPlus,
   Users,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useInterview } from "../store/interviewStore";
@@ -30,12 +32,20 @@ import {
   AnimatedCard,
   AnimatedPage,
   ChartCard,
+  ConfirmationDialog,
   EmptyState,
   SkeletonLoader,
   StaggerContainer,
   StatCard,
   StatusBadge,
 } from "../components/ui/AnimatedPrimitives";
+import {
+  computeClientScheduleState,
+  formatCountdown,
+  formatLocalDateTime,
+  localInputToUtcIso,
+  utcIsoToLocalInput,
+} from "../utils/scheduleTime";
 
 const EMPTY_HEADERS = {};
 
@@ -66,6 +76,14 @@ export function CompanyDashboard() {
   const [invitationToken, setInvitationToken] = useState("");
   const [invitationError, setInvitationError] = useState("");
   const [creatingInvitation, setCreatingInvitation] = useState(false);
+  const [scheduleEditId, setScheduleEditId] = useState(null);
+  const [scheduleForm, setScheduleForm] = useState({ start_at: "", expires_at: "" });
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancellingAssessment, setCancellingAssessment] = useState(false);
+  const [rosterAssessmentId, setRosterAssessmentId] = useState(null);
+  const [rosterRows, setRosterRows] = useState([]);
+  const [loadingRoster, setLoadingRoster] = useState(false);
 
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
@@ -145,10 +163,79 @@ export function CompanyDashboard() {
       toast.success("Assessment assigned to candidate.");
       setCandidateEmail("");
       setAssignmentAssessmentId(null);
+      await loadWorkspaceData();
+      if (rosterAssessmentId === assessmentId) {
+        await openRoster(assessmentId);
+      }
     } catch (requestError) {
       setAssignmentMessage(requestError.response?.data?.detail || "Unable to assign this test.");
     } finally {
       setAssigning(false);
+    }
+  };
+
+  const openRoster = async (assessmentId) => {
+    setRosterAssessmentId(assessmentId);
+    setLoadingRoster(true);
+    try {
+      const { data } = await axios.get(`${backendUrl}/api/workspaces/assessments/${assessmentId}/assignments`, { headers });
+      setRosterRows(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Unable to load assigned candidates.");
+    } finally {
+      setLoadingRoster(false);
+    }
+  };
+
+  const revokeCandidateAssignment = async (assessmentId, assignmentId) => {
+    try {
+      await axios.delete(`${backendUrl}/api/workspaces/assessments/${assessmentId}/assignments/${assignmentId}`, { headers });
+      toast.success("Candidate assignment cancelled.");
+      await openRoster(assessmentId);
+      await loadWorkspaceData();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Unable to cancel candidate assignment.");
+    }
+  };
+
+  const saveSchedule = async (event, assessmentId) => {
+    event.preventDefault();
+    if (savingSchedule) return;
+    const startUtc = scheduleForm.start_at ? localInputToUtcIso(scheduleForm.start_at) : "";
+    const expiresUtc = scheduleForm.expires_at ? localInputToUtcIso(scheduleForm.expires_at) : "";
+    if (startUtc && expiresUtc && Date.parse(expiresUtc) <= Date.parse(startUtc)) {
+      toast.error("Expiry date/time must be after start date/time.");
+      return;
+    }
+    setSavingSchedule(true);
+    try {
+      await axios.patch(
+        `${backendUrl}/api/workspaces/assessments/${assessmentId}/schedule`,
+        { start_at: startUtc, expires_at: expiresUtc },
+        { headers },
+      );
+      toast.success("Assessment schedule updated.");
+      setScheduleEditId(null);
+      await loadWorkspaceData();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Unable to update schedule.");
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const confirmCancelAssessment = async () => {
+    if (!cancelTarget || cancellingAssessment) return;
+    setCancellingAssessment(true);
+    try {
+      await axios.post(`${backendUrl}/api/workspaces/assessments/${cancelTarget.id}/cancel`, {}, { headers });
+      toast.success("Assessment cancelled.");
+      setCancelTarget(null);
+      await loadWorkspaceData();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Unable to cancel assessment.");
+    } finally {
+      setCancellingAssessment(false);
     }
   };
 
@@ -378,11 +465,33 @@ export function CompanyDashboard() {
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-base font-semibold text-[var(--text-heading)]">{assessment.title}</h3>
                               <StatusBadge status={assessment.status} />
+                              {assessment.status !== "cancelled" && assessment.schedule_status && assessment.schedule_status !== "always_open" && (
+                                <StatusBadge
+                                  status={assessment.schedule_status}
+                                  label={
+                                    assessment.schedule_status === "upcoming"
+                                      ? "Scheduled"
+                                      : assessment.schedule_status === "expired"
+                                        ? "Window ended"
+                                        : "Window open"
+                                  }
+                                />
+                              )}
                             </div>
                             <p className="text-sm text-[var(--text-secondary)] line-clamp-2">{assessment.description}</p>
-                            <p className="text-xs text-[var(--text-muted)] inline-flex items-center gap-1 pt-1">
-                              <Clock size={12} aria-hidden="true" /> Duration: {formatDuration(assessment.duration_minutes)}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)] pt-1">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock size={12} aria-hidden="true" /> {formatDuration(assessment.duration_minutes)}
+                              </span>
+                              <span>{assessment.assigned_count || 0} assigned · {assessment.submitted_count || 0} submitted</span>
+                              {(assessment.schedule_start_at || assessment.schedule_expires_at) && (
+                                <span className="inline-flex items-center gap-1">
+                                  <CalendarClock size={12} aria-hidden="true" />
+                                  {assessment.schedule_start_at ? `Start: ${formatLocalDateTime(assessment.schedule_start_at)}` : "Starts anytime"}
+                                  {assessment.schedule_expires_at ? ` · Ends: ${formatLocalDateTime(assessment.schedule_expires_at)}` : ""}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -390,6 +499,25 @@ export function CompanyDashboard() {
                               <Link className="btn-primary btn-sm" to={`/company/assessments/${assessment.id}`}>
                                 Continue building
                               </Link>
+                            )}
+                            {assessment.status !== "cancelled" && (
+                              <button
+                                className="btn-ghost btn-sm"
+                                type="button"
+                                onClick={() => {
+                                  if (scheduleEditId === assessment.id) {
+                                    setScheduleEditId(null);
+                                  } else {
+                                    setScheduleEditId(assessment.id);
+                                    setScheduleForm({
+                                      start_at: utcIsoToLocalInput(assessment.schedule_start_at),
+                                      expires_at: utcIsoToLocalInput(assessment.schedule_expires_at),
+                                    });
+                                  }
+                                }}
+                              >
+                                <CalendarClock size={13} /> Schedule
+                              </button>
                             )}
                             {assessment.status === "published" && assessment.coding_enabled && (
                               <button
@@ -405,11 +533,100 @@ export function CompanyDashboard() {
                                 Assign candidate
                               </button>
                             )}
-                            {assessment.status === "published" && !assessment.coding_enabled && (
-                              <span className="text-xs text-[var(--text-muted)]">Legacy assessment</span>
+                            {(assessment.assigned_count || 0) > 0 && (
+                              <button
+                                className="btn-ghost btn-sm"
+                                type="button"
+                                onClick={() => {
+                                  if (rosterAssessmentId === assessment.id) setRosterAssessmentId(null);
+                                  else openRoster(assessment.id);
+                                }}
+                              >
+                                <Users size={13} /> Candidates ({assessment.assigned_count})
+                              </button>
+                            )}
+                            {assessment.status !== "cancelled" && (
+                              <button
+                                className="btn-ghost btn-sm text-[var(--red-text)]"
+                                type="button"
+                                onClick={() => setCancelTarget(assessment)}
+                              >
+                                <XCircle size={13} /> Cancel
+                              </button>
                             )}
                           </div>
                         </div>
+
+                        {scheduleEditId === assessment.id && (
+                          <form
+                            className="border-t border-[var(--border)] pt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+                            onSubmit={(e) => saveSchedule(e, assessment.id)}
+                          >
+                            <div className="space-y-1">
+                              <label className="text-xs font-medium text-[var(--text-secondary)]">Start date/time (local)</label>
+                              <input
+                                type="datetime-local"
+                                className="text-input min-h-[38px] h-[38px]"
+                                value={scheduleForm.start_at}
+                                onChange={(e) => setScheduleForm((p) => ({ ...p, start_at: e.target.value }))}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-xs font-medium text-[var(--text-secondary)]">End date/time (local)</label>
+                              <input
+                                type="datetime-local"
+                                className="text-input min-h-[38px] h-[38px]"
+                                value={scheduleForm.expires_at}
+                                onChange={(e) => setScheduleForm((p) => ({ ...p, expires_at: e.target.value }))}
+                              />
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <AnimatedButton className="btn-sm w-auto h-[38px]" type="submit" loading={savingSchedule}>
+                                Save schedule
+                              </AnimatedButton>
+                              <button type="button" className="btn-ghost btn-sm h-[38px]" onClick={() => setScheduleEditId(null)}>
+                                Close
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        {rosterAssessmentId === assessment.id && (
+                          <div className="border-t border-[var(--border)] pt-3 space-y-2">
+                            <p className="text-xs font-semibold text-[var(--text-heading)]">Assigned Candidates</p>
+                            {loadingRoster ? (
+                              <p className="text-xs text-[var(--text-muted)]">Loading candidates…</p>
+                            ) : rosterRows.length === 0 ? (
+                              <p className="text-xs text-[var(--text-muted)]">No candidates assigned.</p>
+                            ) : (
+                              <ul className="space-y-1.5 text-xs">
+                                {rosterRows.map((cand) => (
+                                  <li key={cand.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
+                                    <div>
+                                      <strong className="text-[var(--text-heading)]">{cand.candidate_name}</strong>{" "}
+                                      <span className="text-[var(--text-muted)]">({cand.candidate_email})</span>
+                                      {cand.warning_count > 0 && (
+                                        <span className="ml-2 text-[var(--yellow-text)]">· {cand.warning_count} warnings</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <StatusBadge status={cand.status} />
+                                      {cand.status !== "submitted" && cand.status !== "cancelled" && (
+                                        <button
+                                          type="button"
+                                          className="btn-ghost btn-sm text-[var(--red-text)]"
+                                          onClick={() => revokeCandidateAssignment(assessment.id, cand.id)}
+                                        >
+                                          Revoke
+                                        </button>
+                                      )}
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
 
                         {assignmentAssessmentId === assessment.id && (
                           <form
@@ -475,6 +692,17 @@ export function CompanyDashboard() {
                 />
               </section>
             )}
+            <ConfirmationDialog
+              open={Boolean(cancelTarget)}
+              title="Cancel this assessment?"
+              description={`Cancelling "${cancelTarget?.title || ""}" prevents candidates from starting unattempted invitations. Existing submissions stay intact.`}
+              confirmLabel={cancellingAssessment ? "Cancelling…" : "Confirm cancel"}
+              cancelLabel="Keep active"
+              tone="danger"
+              busy={cancellingAssessment}
+              onCancel={() => !cancellingAssessment && setCancelTarget(null)}
+              onConfirm={confirmCancelAssessment}
+            />
           </>
         )}
       </AnimatedPage>
@@ -491,7 +719,14 @@ export function CandidateDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [submission, setSubmission] = useState(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const loadAssignments = useCallback(async () => {
     setLoading(true);
@@ -502,7 +737,11 @@ export function CandidateDashboard() {
         axios.get(`${backendUrl}/api/interview/sessions`, { headers }).catch(() => ({ data: [] })),
         axios.get(`${backendUrl}/api/interview/reports`, { headers }).catch(() => ({ data: [] })),
       ]);
-      setAssignments(Array.isArray(assignmentsRes.data) ? assignmentsRes.data : []);
+      const list = Array.isArray(assignmentsRes.data) ? assignmentsRes.data : [];
+      setAssignments(list);
+      if (list[0]?.server_now) {
+        setServerOffsetMs(Number(list[0].server_now) * 1000 - Date.now());
+      }
       setActiveInterviews(Array.isArray(activeRes.data) ? activeRes.data : []);
       setCompletedReports(Array.isArray(reportsRes.data) ? reportsRes.data : []);
     } catch (requestError) {
@@ -515,6 +754,8 @@ export function CandidateDashboard() {
   useEffect(() => {
     loadAssignments();
   }, [loadAssignments]);
+
+  const serverNowMs = nowTick + serverOffsetMs;
 
   const openAssignment = async (assignment) => {
     if (assignment.status === "submitted") {
@@ -668,32 +909,72 @@ export function CandidateDashboard() {
                   />
                 ) : (
                   <div className="space-y-3">
-                    {assignments.map((assignment) => (
-                      <AnimatedCard key={assignment.id} interactive className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-base font-semibold text-[var(--text-heading)]">{assignment.title}</h3>
-                            <StatusBadge status={assignment.status} />
-                          </div>
-                          <p className="text-sm text-[var(--text-secondary)]">{assignment.company}</p>
-                          <p className="text-xs text-[var(--text-muted)] inline-flex items-center gap-1 pt-0.5">
-                            <Clock size={12} aria-hidden="true" /> Duration: {formatDuration(assignment.duration_minutes)}
-                          </p>
-                        </div>
+                    {assignments.map((assignment) => {
+                      const sched = computeClientScheduleState(assignment, serverNowMs);
+                      const isCancelled = assignment.status === "cancelled";
+                      const isSubmitted = assignment.status === "submitted";
+                      const badgeStatus = isSubmitted
+                        ? "submitted"
+                        : isCancelled
+                          ? "cancelled"
+                          : assignment.status === "in_progress"
+                            ? "in_progress"
+                            : sched.status === "upcoming"
+                              ? "upcoming"
+                              : sched.status === "expired"
+                                ? "expired"
+                                : "assigned";
+                      const blocked = assignment.status === "assigned" && !sched.canStart;
 
-                        <button
-                          className={assignment.status === "submitted" ? "btn-ghost shrink-0" : "btn-primary w-auto shrink-0"}
-                          type="button"
-                          onClick={() => openAssignment(assignment)}
-                        >
-                          {assignment.status === "assigned"
-                            ? "Start"
-                            : assignment.status === "in_progress"
-                              ? "Continue"
-                              : "View submission"}
-                        </button>
-                      </AnimatedCard>
-                    ))}
+                      return (
+                        <AnimatedCard key={assignment.id} interactive className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-semibold text-[var(--text-heading)]">{assignment.title}</h3>
+                              <StatusBadge status={badgeStatus} />
+                            </div>
+                            <p className="text-sm text-[var(--text-secondary)]">{assignment.company}</p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)] pt-0.5">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock size={12} aria-hidden="true" /> Duration: {formatDuration(assignment.duration_minutes)}
+                              </span>
+                              {(assignment.schedule_start_at || assignment.schedule_expires_at) && (
+                                <span className="inline-flex items-center gap-1">
+                                  <CalendarClock size={12} aria-hidden="true" />
+                                  {assignment.schedule_start_at ? `Opens: ${formatLocalDateTime(assignment.schedule_start_at)}` : "Open"}
+                                  {assignment.schedule_expires_at ? ` · Closes: ${formatLocalDateTime(assignment.schedule_expires_at)}` : ""}
+                                </span>
+                              )}
+                            </div>
+                            {assignment.status === "assigned" && sched.status === "upcoming" && (
+                              <p className="text-xs font-medium text-[var(--yellow-text)]">
+                                Starts in {formatCountdown(sched.startsInSec)}
+                              </p>
+                            )}
+                            {isCancelled && assignment.cancellation_reason && (
+                              <p className="text-xs text-[var(--red-text)]">{assignment.cancellation_reason}</p>
+                            )}
+                          </div>
+
+                          <button
+                            className={isSubmitted || isCancelled || blocked ? "btn-ghost shrink-0" : "btn-primary w-auto shrink-0"}
+                            type="button"
+                            disabled={isCancelled || blocked}
+                            onClick={() => openAssignment(assignment)}
+                          >
+                            {isCancelled
+                              ? "Cancelled"
+                              : isSubmitted
+                                ? "View submission"
+                                : assignment.status === "in_progress"
+                                  ? "Continue"
+                                  : blocked
+                                    ? (sched.status === "upcoming" ? `Starts in ${formatCountdown(sched.startsInSec)}` : "Expired")
+                                    : "Start"}
+                          </button>
+                        </AnimatedCard>
+                      );
+                    })}
                   </div>
                 )}
 

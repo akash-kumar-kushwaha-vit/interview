@@ -87,6 +87,8 @@ export default function InterviewPage() {
 
   const [sessionId, setSessionId] = useState(urlSessionId || activeSessionId || null);
   const [sessionStatus, setSessionStatus] = useState("in_progress");
+  const [terminationReason, setTerminationReason] = useState("");
+  const [warningLimit, setWarningLimit] = useState(5);
   const [sessionLoading, setSessionLoading] = useState(Boolean(urlSessionId && user?.email));
   const [sessionError, setSessionError] = useState("");
   const [closedBookActiveServer, setClosedBookActiveServer] = useState(false);
@@ -156,9 +158,19 @@ export default function InterviewPage() {
     && !isCompleting,
   );
 
+  const handleTerminated = useCallback((reason) => {
+    setSessionStatus("cancelled");
+    setClosedBookActiveServer(false);
+    setTerminationReason(
+      reason || "This assessment was automatically terminated after reaching the maximum warning limit.",
+    );
+    setProctorWarningMessage("");
+  }, []);
+
   const {
     warningCount,
     bannerVisible,
+    tabHidden,
     failedWarning,
     retrying: retryingWarning,
     retryFailedWarning,
@@ -169,6 +181,7 @@ export default function InterviewPage() {
     backendUrl,
     isAuthenticated: Boolean(user?.email),
     initialWarningCount,
+    onTerminated: handleTerminated,
   });
 
   const [proctorWarningMessage, setProctorWarningMessage] = useState("");
@@ -178,27 +191,44 @@ export default function InterviewPage() {
     backendUrl,
     isAuthenticated: Boolean(user?.email),
     initialWarningCount,
+    onTerminated: handleTerminated,
   });
   const faceDetection = useFaceDetection({
     active: isClosedBookRoundActive,
     persistEvent: proctoringEvents.persistEvent,
     onWarning: (message) => setProctorWarningMessage(message),
+    onFaceRestored: () => {
+      setProctorWarningMessage((current) =>
+        current && /no face detected|face missing/i.test(current) ? "" : current,
+      );
+    },
   });
   const clipboardRestriction = useClipboardRestriction({
     active: isClosedBookRoundActive,
     onRestrictedAction: ({ actionType, metadata }) => {
       const screenshotAttempt = actionType === "screenshot_attempt";
+      const devToolsAttempt = actionType === "devtools_shortcut";
+      const windowBlur = actionType === "window_blur";
+      const eventType = screenshotAttempt
+        ? "SCREENSHOT_ATTEMPT"
+        : devToolsAttempt
+          ? "DEVTOOLS_SHORTCUT"
+          : windowBlur
+            ? "WINDOW_BLUR"
+            : "CLIPBOARD_ATTEMPT";
       proctoringEvents.persistEvent({
-        eventId: createEpisodeId("clipboard"),
-        episodeId: createEpisodeId("clipboard_episode"),
-        eventType: screenshotAttempt ? "SCREENSHOT_ATTEMPT" : "CLIPBOARD_ATTEMPT",
+        eventId: createEpisodeId(windowBlur ? "blur" : devToolsAttempt ? "devtools" : "clipboard"),
+        episodeId: createEpisodeId(windowBlur ? "blur_ep" : devToolsAttempt ? "devtools_ep" : "clipboard_ep"),
+        eventType,
         durationMs: 0,
         metadata: { action_type: actionType, ...metadata },
-        contributesWarning: screenshotAttempt,
-        eventStatus: "reviewable",
+        contributesWarning: screenshotAttempt || devToolsAttempt,
+        eventStatus: screenshotAttempt || devToolsAttempt ? "confirmed" : "reviewable",
       });
       if (screenshotAttempt) {
         setProctorWarningMessage("A screenshot key was detected. Browser-based monitoring cannot detect every screenshot method.");
+      } else if (devToolsAttempt) {
+        setProctorWarningMessage("Developer tools / page inspection shortcut detected. This is prohibited during closed-book assessments.");
       }
     },
   });
@@ -625,6 +655,8 @@ export default function InterviewPage() {
             setIsClosedBook(Boolean(data.is_closed_book));
             setClosedBookActiveServer(Boolean(data.closed_book_active));
             setInitialWarningCount(Number(data.tab_warning_count || 0));
+            setWarningLimit(Number(data.warning_limit || 5));
+            setTerminationReason(data.cancellation_reason || "");
             setTimeLeft(Number.isFinite(data.remaining_seconds) ? data.remaining_seconds : 1800);
 
             const qKey = data.interview_type === "technical" ? `q_${data.current_question_idx || 0}` : "scratch";
@@ -1188,6 +1220,24 @@ export default function InterviewPage() {
     );
   }
 
+  if (sessionStatus === "cancelled" && sessionId) {
+    return (
+      <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
+        <section className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--red)] bg-[var(--surface)] p-6 space-y-4 shadow-[var(--shadow-card)]" role="alert">
+          <StatusBadge status="cancelled" label={`Terminated · ${combinedWarningCount}/${warningLimit} warnings`} />
+          <h1 className="text-xl font-bold text-[var(--text-heading)]">Assessment terminated</h1>
+          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+            {terminationReason || `Your closed-book interview was automatically terminated after reaching ${warningLimit} proctoring warnings.`}
+          </p>
+          <div className="flex flex-wrap gap-2.5 pt-2">
+            <Link className="btn-primary w-auto" to="/candidate/dashboard">Return to Dashboard</Link>
+            <Link className="btn-ghost" to="/candidate/reports">Report History</Link>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   if (sessionStatus === "completed" && sessionId) {
     return (
       <main className="min-h-screen grid place-items-center bg-[var(--bg)] p-6">
@@ -1391,7 +1441,7 @@ export default function InterviewPage() {
             )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className={`flex-1 overflow-y-auto p-4 space-y-4 ${isClosedBookRoundActive ? "restricted-assessment-prompt" : ""}`}>
             {history.map((msg, i) => (
               <ChatMessage key={i} role={msg.role} content={msg.content} />
             ))}
@@ -1486,9 +1536,12 @@ export default function InterviewPage() {
               message={faceDetection.message}
               remainingMs={faceDetection.remainingMs}
               warningCount={combinedWarningCount}
+              warningLimit={warningLimit}
               micActive={true}
-              tabActive={!bannerVisible}
+              tabActive={!tabHidden && !bannerVisible}
+              windowFocused={clipboardRestriction.windowFocused}
               connected={isOnline}
+              onRetryCamera={faceDetection.retryCamera}
             />
           )}
 
@@ -1539,9 +1592,10 @@ export default function InterviewPage() {
           <ProctoringWarningDialog
             warning={proctorWarningMessage}
             warningCount={combinedWarningCount}
+            warningLimit={warningLimit}
             onAcknowledge={() => setProctorWarningMessage("")}
           />
-          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
+          <ClipboardNotice visible={clipboardRestriction.noticeVisible} text={clipboardRestriction.noticeText} />
         </>
       )}
 

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { Binary } from "mongodb";
 import { getDb, stripMongoIds } from "./db.js";
+import { evaluateAssessmentSchedule, normalizeAssessmentConfiguration } from "./assessmentConfig.js";
 import {
   getUserRecordByEmail,
   httpError,
@@ -100,13 +101,21 @@ export function registerPortalRoutes(app, uploadMiddleware) {
 
   app.get("/api/candidate/assessments", requireCandidate, async (req, res) => {
     const db = await getDb();
+    const now = Math.floor(Date.now() / 1000);
     const assignmentsRaw = await db.collection("assignments").find({ candidate_email: req.user.email }).sort({ created_at: -1 }).toArray();
     const rows = await Promise.all(assignmentsRaw.map(async (a) => {
       const assessment = await db.collection("assessments").findOne({ id: a.assessment_id });
       const company = assessment ? await db.collection("companies").findOne({ id: assessment.company_id }) : null;
+      const version = a.version_id ? await db.collection("assessment_versions").findOne({ id: a.version_id }) : null;
+      let snapshot = null;
+      try { snapshot = JSON.parse(version?.snapshot_json || "null"); } catch { snapshot = null; }
+      let assessmentCfg = null;
+      try { assessmentCfg = JSON.parse(assessment?.configuration_json || "null"); } catch { assessmentCfg = null; }
+      const configuration = normalizeAssessmentConfiguration(snapshot?.configuration || assessmentCfg, snapshot || assessment || a);
+      const schedule = evaluateAssessmentSchedule(configuration, now);
       return {
         id: a.id,
-        status: a.status,
+        status: assessment?.status === "cancelled" && a.status === "assigned" ? "cancelled" : a.status,
         score: a.score,
         created_at: a.created_at,
         submitted_at: a.submitted_at,
@@ -115,6 +124,8 @@ export function registerPortalRoutes(app, uploadMiddleware) {
         description: assessment?.description || "",
         duration_minutes: assessment?.duration_minutes || null,
         company: company?.name || "",
+        cancellation_reason: a.cancellation_reason || "",
+        ...schedule,
       };
     }));
     res.json(rows);

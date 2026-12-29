@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import { evaluateAssessmentSchedule, normalizeAssessmentConfiguration } from "./assessmentConfig.js";
 
+const DEFAULT_WARNING_LIMIT = 5;
 const ALLOWED_LANGUAGES = new Set(["python", "javascript", "java", "cpp", "go", "rust"]);
 const ALLOWED_PHASES = new Set(["intro", "loading", "quiz", "done"]);
 const ALLOWED_TECH_PHASES = new Set(["intro", "coding", "evaluating", "followup1", "followup2", "done"]);
@@ -130,7 +132,13 @@ export function serializeReportSummary(row) {
   };
 }
 
-function serializeActiveSessionSummary(row) {
+function serializeActiveSessionSummary(row, now = Math.floor(Date.now() / 1000)) {
+  const durationSeconds = Number(row.duration_seconds || 1800);
+  const startedAt = Number(row.started_at || now);
+  const wallRemaining = Math.max(0, (startedAt + durationSeconds) - now);
+  const storedRemaining = Number.isFinite(Number(row.remaining_seconds)) ? Number(row.remaining_seconds) : durationSeconds;
+  const effectiveRemaining = row.status === "in_progress" ? Math.min(storedRemaining, wallRemaining) : 0;
+
   return {
     id: row.id,
     interview_type: row.interview_type,
@@ -142,14 +150,27 @@ function serializeActiveSessionSummary(row) {
     is_closed_book: Boolean(row.is_closed_book),
     closed_book_active: Boolean(row.closed_book_active),
     tab_warning_count: Number(row.tab_warning_count || 0),
-    remaining_seconds: Number(row.remaining_seconds ?? 1800),
+    warning_limit: Number(row.warning_limit || DEFAULT_WARNING_LIMIT),
+    cancellation_reason: row.cancellation_reason || "",
+    remaining_seconds: effectiveRemaining,
+    server_now: now,
     started_at: row.started_at,
     draft_updated_at: row.draft_updated_at,
     updated_at: row.updated_at,
   };
 }
 
-function serializeFullSession(row) {
+function serializeFullSession(row, options = {}) {
+  const now = options.now ?? Math.floor(Date.now() / 1000);
+  const durationSeconds = Number(row.duration_seconds || 1800);
+  const startedAt = Number(row.started_at || now);
+  const wallRemaining = Math.max(0, (startedAt + durationSeconds) - now);
+  const storedRemaining = Number.isFinite(Number(row.remaining_seconds)) ? Number(row.remaining_seconds) : durationSeconds;
+  let effectiveRemaining = row.status === "in_progress" ? Math.min(storedRemaining, wallRemaining) : 0;
+  if (Number.isFinite(options.assignmentRemainingSeconds)) {
+    effectiveRemaining = Math.max(0, Math.min(effectiveRemaining, options.assignmentRemainingSeconds));
+  }
+
   return {
     id: row.id,
     interview_type: row.interview_type,
@@ -173,14 +194,43 @@ function serializeFullSession(row) {
     is_closed_book: Boolean(row.is_closed_book),
     closed_book_active: Boolean(row.closed_book_active),
     tab_warning_count: Number(row.tab_warning_count || 0),
+    warning_limit: Number(options.warningLimit || row.warning_limit || DEFAULT_WARNING_LIMIT),
+    cancellation_reason: row.cancellation_reason || "",
     assignment_id: row.assignment_id || null,
-    duration_seconds: Number(row.duration_seconds || 1800),
-    remaining_seconds: Number(row.remaining_seconds ?? 1800),
+    duration_seconds: durationSeconds,
+    remaining_seconds: effectiveRemaining,
+    server_now: now,
     started_at: row.started_at,
     completed_at: row.completed_at,
     draft_updated_at: row.draft_updated_at,
     updated_at: row.updated_at,
   };
+}
+
+async function resolveSessionContext(db, row, now = Math.floor(Date.now() / 1000)) {
+  let warningLimit = Number(row.warning_limit || DEFAULT_WARNING_LIMIT);
+  let assignmentRemainingSeconds = null;
+  if (row.assignment_id) {
+    const assignment = await db.collection("assignments").findOne({ id: row.assignment_id });
+    if (assignment) {
+      if (assignment.expires_at) {
+        assignmentRemainingSeconds = Math.max(0, Number(assignment.expires_at) - now);
+      }
+      const version = assignment.version_id
+        ? await db.collection("assessment_versions").findOne({ id: assignment.version_id })
+        : null;
+      const snapshot = parseJsonSafe(version?.snapshot_json, {});
+      const cfg = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+      warningLimit = Number(cfg.policy?.warning_threshold || warningLimit);
+      const sched = evaluateAssessmentSchedule(cfg, now);
+      if (sched.window_remaining_seconds !== null) {
+        assignmentRemainingSeconds = assignmentRemainingSeconds === null
+          ? sched.window_remaining_seconds
+          : Math.min(assignmentRemainingSeconds, sched.window_remaining_seconds);
+      }
+    }
+  }
+  return { warningLimit, assignmentRemainingSeconds, now };
 }
 
 async function getOwnedSession(db, sessionId, userEmail, httpError) {
@@ -231,12 +281,13 @@ export function registerInterviewRoutes(app, deps) {
   const candidateOnly = requireCandidate || requireUser;
 
   app.get("/api/interview/sessions", candidateOnly, async (req, res) => {
+    const now = Math.floor(Date.now() / 1000);
     const db = await getDb();
     const rows = await db.collection("interview_sessions")
       .find({ candidate_email: req.user.email, status: "in_progress" })
       .sort({ updated_at: -1 })
       .toArray();
-    res.json(rows.map(serializeActiveSessionSummary));
+    res.json(rows.map((row) => serializeActiveSessionSummary(row, now)));
   });
 
   app.post("/api/interview/sessions", candidateOnly, async (req, res) => {
@@ -255,6 +306,7 @@ export function registerInterviewRoutes(app, deps) {
     const id = crypto.randomUUID();
     const initialTechnicalPhase = interviewType === "technical" ? "intro" : "coding";
     let durationSeconds = 1800;
+    let warningLimit = DEFAULT_WARNING_LIMIT;
 
     const db = await getDb();
     if (assignmentId) {
@@ -270,7 +322,11 @@ export function registerInterviewRoutes(app, deps) {
         ? await db.collection("assessment_versions").findOne({ id: assignment.version_id })
         : null;
       const snapshot = parseJsonSafe(version?.snapshot_json, {});
-      const configuration = snapshot.configuration || {};
+      const configuration = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+      const schedule = evaluateAssessmentSchedule(configuration, now);
+      if (schedule.schedule_status === "expired" || (assignment.expires_at && assignment.expires_at <= now)) {
+        throw httpError(409, "This assessment window has expired.");
+      }
       const enabledRounds = Array.isArray(configuration.rounds)
         ? configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order)
         : [];
@@ -283,14 +339,28 @@ export function registerInterviewRoutes(app, deps) {
       }
       jobRole = String(configuration.job_role || snapshot.job_role || jobRole).slice(0, 120);
       durationSeconds = Math.max(60, Number(activeRound.duration_minutes || 30) * 60);
+      if (assignment.expires_at) {
+        durationSeconds = Math.max(60, Math.min(durationSeconds, assignment.expires_at - now));
+      }
       isClosedBook = configuration.policy?.tab_monitoring ? 1 : isClosedBook;
+      warningLimit = Number(configuration.policy?.warning_threshold || DEFAULT_WARNING_LIMIT);
       if (assignment.interview_session_id) {
         const existingSession = await db.collection("interview_sessions")
           .findOne({ id: assignment.interview_session_id, candidate_email: req.user.email });
         if (existingSession?.status === "in_progress") {
-          return res.json(serializeFullSession(existingSession));
+          const ctx = await resolveSessionContext(db, existingSession, now);
+          return res.json(serializeFullSession(existingSession, ctx));
         }
         throw httpError(409, "The assigned interview session has already been completed.");
+      }
+    } else if (req.body?.reuse_existing) {
+      const existing = await db.collection("interview_sessions").findOne(
+        { candidate_email: req.user.email, assignment_id: null, interview_type: interviewType, status: "in_progress" },
+        { sort: { created_at: -1 } },
+      );
+      if (existing) {
+        const ctx = await resolveSessionContext(db, existing, now);
+        return res.json(serializeFullSession(existing, ctx));
       }
     }
 
@@ -318,6 +388,8 @@ export function registerInterviewRoutes(app, deps) {
       is_closed_book: isClosedBook,
       closed_book_active: isClosedBook,
       tab_warning_count: 0,
+      warning_limit: warningLimit,
+      cancellation_reason: "",
       assignment_id: assignmentId,
       duration_seconds: durationSeconds,
       remaining_seconds: durationSeconds,
@@ -336,13 +408,14 @@ export function registerInterviewRoutes(app, deps) {
         { $set: { interview_session_id: id, updated_at: now } },
       );
     }
-    res.status(201).json(serializeFullSession(doc));
+    res.status(201).json(serializeFullSession(doc, { now, warningLimit }));
   });
 
   app.get("/api/interview/sessions/:sessionId", candidateOnly, async (req, res) => {
     const db = await getDb();
     const row = await getOwnedSession(db, req.params.sessionId, req.user.email, httpError);
-    res.json(serializeFullSession(row));
+    const ctx = await resolveSessionContext(db, row);
+    res.json(serializeFullSession(row, ctx));
   });
 
   app.put("/api/interview/sessions/:sessionId/draft", candidateOnly, async (req, res) => {
@@ -563,18 +636,31 @@ export function registerInterviewRoutes(app, deps) {
       );
     }
 
+    const ctx = await resolveSessionContext(db, row, now);
     const updated = await db.collection("interview_sessions").findOne({ id: row.id }, { projection: { tab_warning_count: 1 } });
     const warningCount = Number(updated?.tab_warning_count || 0);
-    if (warningCount > 8) {
+    const cancelled = warningCount >= ctx.warningLimit;
+    const cancellationReason = cancelled
+      ? `Assessment terminated: reached the maximum warning limit (${warningCount}/${ctx.warningLimit}).`
+      : "";
+    if (cancelled) {
       await db.collection("interview_sessions").updateOne(
         { id: row.id, candidate_email: req.user.email },
-        { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+        { $set: { status: "cancelled", closed_book_active: 0, cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
       );
+      if (row.assignment_id) {
+        await db.collection("assignments").updateOne(
+          { id: row.assignment_id, candidate_email: req.user.email, status: "in_progress" },
+          { $set: { status: "cancelled", cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
+        );
+      }
     }
     res.json({
       session_id: row.id,
       warning_count: warningCount,
-      cancelled: warningCount > 8,
+      warning_limit: ctx.warningLimit,
+      cancelled,
+      cancellation_reason: cancellationReason,
       recorded: inserted,
       duplicate: !inserted,
     });
@@ -587,6 +673,8 @@ export function registerInterviewRoutes(app, deps) {
       "TAB_SWITCH",
       "SCREENSHOT_ATTEMPT",
       "CLIPBOARD_ATTEMPT",
+      "DEVTOOLS_SHORTCUT",
+      "WINDOW_BLUR",
       "CAMERA_UNAVAILABLE",
       "DETECTION_UNAVAILABLE",
     ]);
@@ -601,6 +689,9 @@ export function registerInterviewRoutes(app, deps) {
     if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86400000) {
       throw httpError(422, "Duration is out of range.");
     }
+    if (eventType === "TAB_SWITCH" && durationMs <= 10000) {
+      throw httpError(422, "Tab-switch warning only triggers after more than 10 continuous seconds hidden.");
+    }
 
     const db = await getDb();
     const row = await getOwnedSession(db, req.params.sessionId, req.user.email, httpError);
@@ -609,7 +700,7 @@ export function registerInterviewRoutes(app, deps) {
       throw httpError(409, "Proctoring events apply only during an active closed-book round.");
     }
 
-    const contributes = eventType === "CLIPBOARD_ATTEMPT" || eventType === "CAMERA_UNAVAILABLE" || eventType === "DETECTION_UNAVAILABLE"
+    const contributes = ["CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE", "WINDOW_BLUR"].includes(eventType)
       ? 0
       : (req.body?.contributes_warning === false ? 0 : 1);
     const now = Math.floor(Date.now() / 1000);
@@ -649,18 +740,31 @@ export function registerInterviewRoutes(app, deps) {
       );
     }
 
+    const ctx = await resolveSessionContext(db, row, now);
     const updated = await db.collection("interview_sessions").findOne({ id: row.id }, { projection: { tab_warning_count: 1 } });
     const warningCount = Number(updated?.tab_warning_count || 0);
-    if (warningCount > 8) {
+    const cancelled = warningCount >= ctx.warningLimit;
+    const cancellationReason = cancelled
+      ? `Assessment terminated: reached the maximum warning limit (${warningCount}/${ctx.warningLimit}).`
+      : "";
+    if (cancelled) {
       await db.collection("interview_sessions").updateOne(
         { id: row.id, candidate_email: req.user.email },
-        { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+        { $set: { status: "cancelled", closed_book_active: 0, cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
       );
+      if (row.assignment_id) {
+        await db.collection("assignments").updateOne(
+          { id: row.assignment_id, candidate_email: req.user.email, status: "in_progress" },
+          { $set: { status: "cancelled", cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
+        );
+      }
     }
     res.json({
       session_id: row.id,
       warning_count: warningCount,
-      cancelled: warningCount > 8,
+      warning_limit: ctx.warningLimit,
+      cancelled,
+      cancellation_reason: cancellationReason,
       recorded: inserted,
       duplicate: !inserted,
     });

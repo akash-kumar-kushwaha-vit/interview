@@ -35,11 +35,13 @@ import {
   SkeletonLoader,
   StatusBadge,
 } from "../components/ui/AnimatedPrimitives";
+import { useClosedBookVisibility } from "../hooks/useClosedBookVisibility";
 import { useProctoringEvents } from "../hooks/useProctoringEvents";
 import { useFaceDetection } from "../hooks/useFaceDetection";
 import { useClipboardRestriction } from "../hooks/useClipboardRestriction";
 import { ProctoringStatus, ProctoringWarningDialog, ClipboardNotice } from "../components/ProctoringStatus";
 import { createEpisodeId } from "../utils/proctoringConfig";
+import { computeClientScheduleState, formatCountdown, formatLocalDateTime, localInputToUtcIso, utcIsoToLocalInput } from "../utils/scheduleTime";
 import { MOTION_SPRING } from "../utils/motion";
 import "../styles/CodingAssessment.css";
 
@@ -236,13 +238,24 @@ export function AssessmentBuilderPage() {
     if (!assessment || saving) return false;
     setSaving(true);
     setMessage("");
+    const startUtc = configuration?.start_at ? localInputToUtcIso(configuration.start_at) : "";
+    const expiresUtc = configuration?.expires_at ? localInputToUtcIso(configuration.expires_at) : "";
+    if (startUtc && expiresUtc && Date.parse(expiresUtc) <= Date.parse(startUtc)) {
+      setMessage("Assessment expiry date/time must be after its start date/time.");
+      setSaving(false);
+      return false;
+    }
     try {
       await axios.put(
         `${backendUrl}/api/workspaces/assessments/${assessmentId}/builder`,
         {
           ...assessment,
           duration_minutes: Number(assessment.duration_minutes),
-          configuration,
+          configuration: {
+            ...configuration,
+            start_at: startUtc,
+            expires_at: expiresUtc,
+          },
           questions: questions.map((question, position) => ({
             ...question,
             position,
@@ -434,12 +447,22 @@ export function AssessmentBuilderPage() {
               </div>
               <div className="builder-grid-two">
                 <label className="builder-field">
-                  <span>Assessment start date/time (optional)</span>
-                  <input className="text-input" type="datetime-local" value={configuration.start_at || ""} onChange={(event) => updateConfiguration("start_at", event.target.value)} />
+                  <span>Assessment start date/time (local, optional)</span>
+                  <input
+                    className="text-input"
+                    type="datetime-local"
+                    value={utcIsoToLocalInput(configuration.start_at)}
+                    onChange={(event) => updateConfiguration("start_at", event.target.value ? localInputToUtcIso(event.target.value) : "")}
+                  />
                 </label>
                 <label className="builder-field">
-                  <span>Assessment expiry date/time (optional)</span>
-                  <input className="text-input" type="datetime-local" value={configuration.expires_at || ""} onChange={(event) => updateConfiguration("expires_at", event.target.value)} />
+                  <span>Assessment expiry date/time (local, optional)</span>
+                  <input
+                    className="text-input"
+                    type="datetime-local"
+                    value={utcIsoToLocalInput(configuration.expires_at)}
+                    onChange={(event) => updateConfiguration("expires_at", event.target.value ? localInputToUtcIso(event.target.value) : "")}
+                  />
                 </label>
               </div>
               <div className="builder-grid-two">
@@ -819,33 +842,92 @@ export function CandidateCodingWorkspace() {
   const { logout, user } = useInterview();
   const navigate = useNavigate();
   const [proctorWarningMessage, setProctorWarningMessage] = useState("");
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [tabWarningBanner, setTabWarningBanner] = useState(false);
+
+  const policy = attempt?.configuration?.policy || {};
   const codingProctorActive = Boolean(attempt?.status === "in_progress" && user?.email);
+  const faceProctorActive = Boolean(
+    codingProctorActive && (policy.camera_required || policy.face_missing_detection !== false || policy.multiple_face_detection !== false),
+  );
+  const tabProctorActive = Boolean(codingProctorActive && policy.tab_monitoring !== false);
+  const clipboardProctorActive = Boolean(codingProctorActive && policy.clipboard_restrictions !== false);
+  const warningLimit = Number(attempt?.warning_limit || policy.warning_threshold || 5);
+
+  const handleAssignmentTerminated = useCallback((reason) => {
+    setProctorWarningMessage("");
+    setTabWarningBanner(false);
+    setAttempt((current) => (
+      current
+        ? {
+          ...current,
+          status: "cancelled",
+          cancellation_reason: reason || `Assessment terminated after reaching ${warningLimit} proctoring warnings.`,
+        }
+        : current
+    ));
+  }, [warningLimit]);
+
   const proctoringEvents = useProctoringEvents({
     active: codingProctorActive,
     assignmentId,
     backendUrl,
     isAuthenticated: Boolean(user?.email),
+    initialWarningCount: Number(attempt?.warning_count || 0),
+    onTerminated: handleAssignmentTerminated,
   });
+
+  const closedBookVisibility = useClosedBookVisibility({
+    active: tabProctorActive,
+    assignmentId,
+    backendUrl,
+    isAuthenticated: Boolean(user?.email),
+    initialWarningCount: Number(attempt?.warning_count || 0),
+    onWarningCountChange: (count) => {
+      proctoringEvents.setWarningCount(count);
+      setTabWarningBanner(true);
+    },
+    onTerminated: handleAssignmentTerminated,
+  });
+
+  const combinedWarningCount = Math.max(proctoringEvents.warningCount, closedBookVisibility.warningCount);
+
   const faceDetection = useFaceDetection({
-    active: codingProctorActive,
+    active: faceProctorActive,
     persistEvent: proctoringEvents.persistEvent,
     onWarning: (message) => setProctorWarningMessage(message),
+    onFaceRestored: () => {
+      setProctorWarningMessage((current) =>
+        current && /no face detected|face missing/i.test(current) ? "" : current,
+      );
+    },
   });
   const clipboardRestriction = useClipboardRestriction({
-    active: codingProctorActive,
+    active: clipboardProctorActive,
     onRestrictedAction: ({ actionType, metadata }) => {
       const screenshotAttempt = actionType === "screenshot_attempt";
+      const devToolsAttempt = actionType === "devtools_shortcut";
+      const windowBlur = actionType === "window_blur";
+      const eventType = screenshotAttempt
+        ? "SCREENSHOT_ATTEMPT"
+        : devToolsAttempt
+          ? "DEVTOOLS_SHORTCUT"
+          : windowBlur
+            ? "WINDOW_BLUR"
+            : "CLIPBOARD_ATTEMPT";
       proctoringEvents.persistEvent({
-        eventId: createEpisodeId("clipboard"),
-        episodeId: createEpisodeId("clipboard_episode"),
-        eventType: screenshotAttempt ? "SCREENSHOT_ATTEMPT" : "CLIPBOARD_ATTEMPT",
+        eventId: createEpisodeId(windowBlur ? "blur" : devToolsAttempt ? "devtools" : "clipboard"),
+        episodeId: createEpisodeId(windowBlur ? "blur_ep" : devToolsAttempt ? "devtools_ep" : "clipboard_ep"),
+        eventType,
         durationMs: 0,
         metadata: { action_type: actionType, ...metadata },
-        contributesWarning: screenshotAttempt,
-        eventStatus: "reviewable",
+        contributesWarning: screenshotAttempt || devToolsAttempt,
+        eventStatus: screenshotAttempt || devToolsAttempt ? "confirmed" : "reviewable",
       });
       if (screenshotAttempt) {
         setProctorWarningMessage("A screenshot key was detected. Browser-based monitoring cannot detect every screenshot method.");
+      } else if (devToolsAttempt) {
+        setProctorWarningMessage("Developer tools / page inspection shortcut detected. This is prohibited during closed-book assessments.");
       }
     },
   });
@@ -856,6 +938,9 @@ export function CandidateCodingWorkspace() {
     try {
       const overviewResponse = await axios.get(`${backendUrl}/api/workspaces/assignments/${assignmentId}/overview`, { headers });
       const overview = overviewResponse.data;
+      if (overview.server_now) {
+        setServerOffsetMs(Number(overview.server_now) * 1000 - Date.now());
+      }
       if (overview.status === "in_progress" && overview.interview_session_id) {
         const type = overview.active_round?.type || "hr";
         navigate(`/interview?session=${encodeURIComponent(overview.interview_session_id)}&assignment=${encodeURIComponent(assignmentId)}&coding=0&round=${type}`, { replace: true });
@@ -863,12 +948,15 @@ export function CandidateCodingWorkspace() {
       }
       if (overview.status === "in_progress" && overview.active_round?.type === "coding") {
         const response = await axios.get(`${backendUrl}/api/workspaces/assignments/${assignmentId}/coding`, { headers });
+        const syncNow = Number(response.data.server_now || overview.server_now || Math.floor(Date.now() / 1000));
+        const offset = syncNow * 1000 - Date.now();
+        setServerOffsetMs(offset);
         setAttempt({
           ...overview,
           ...response.data,
           configuration: overview.configuration,
           rounds: overview.rounds,
-          clientDeadline: Date.now() + response.data.remaining_seconds * 1000,
+          clientDeadline: Date.now() + offset + response.data.remaining_seconds * 1000,
         });
         setAnswers(Object.fromEntries(response.data.questions.map((question) => [question.id, question.answer])));
       } else {
@@ -914,8 +1002,10 @@ export function CandidateCodingWorkspace() {
     return () => window.clearTimeout(timer);
   }, [answers, attempt, question, saveAnswer]);
 
+  const serverNowMs = clock + serverOffsetMs;
+  const scheduleState = computeClientScheduleState(attempt, serverNowMs);
   const remainingSeconds = attempt?.clientDeadline
-    ? Math.max(0, Math.ceil((attempt.clientDeadline - clock) / 1000))
+    ? Math.max(0, Math.ceil((attempt.clientDeadline - serverNowMs) / 1000))
     : attempt?.remaining_seconds || 0;
 
   const startHorizontalDrag = (event) => {
@@ -1211,6 +1301,28 @@ export function CandidateCodingWorkspace() {
               </div>
             )}
 
+            {(attempt.schedule_start_at || attempt.schedule_expires_at) && (
+              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-[var(--text-heading)]">Assessment Schedule</strong>
+                  <StatusBadge
+                    status={scheduleState.status}
+                    label={
+                      scheduleState.status === "upcoming"
+                        ? `Starts in ${formatCountdown(scheduleState.startsInSec)}`
+                        : scheduleState.status === "expired"
+                          ? "Expired"
+                          : "Window open"
+                    }
+                  />
+                </div>
+                <p className="text-[var(--text-secondary)]">
+                  {attempt.schedule_start_at ? `Opens: ${formatLocalDateTime(attempt.schedule_start_at)}` : "Open immediately"}
+                  {attempt.schedule_expires_at ? ` · Closes: ${formatLocalDateTime(attempt.schedule_expires_at)}` : ""}
+                </p>
+              </div>
+            )}
+
             <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 space-y-2 text-xs text-[var(--text-secondary)]">
               <h2 className="text-sm font-semibold text-[var(--text-heading)]">Before you begin</h2>
               {attempt.instructions && <p className="whitespace-pre-wrap leading-relaxed">{attempt.instructions}</p>}
@@ -1274,9 +1386,21 @@ export function CandidateCodingWorkspace() {
                 className="w-full min-h-[44px]"
                 loading={starting}
                 onClick={startAssessment}
-                disabled={!acknowledged || (policy.resume_required && !attempt.resume_uploaded)}
+                disabled={
+                  !acknowledged
+                  || (policy.resume_required && !attempt.resume_uploaded)
+                  || (attempt.status === "assigned" && !scheduleState.canStart)
+                }
               >
-                {starting ? "Starting assessment…" : attempt.status === "in_progress" ? "Continue to interview round" : "Start assessment"}
+                {starting
+                  ? "Starting assessment…"
+                  : attempt.status === "assigned" && scheduleState.status === "upcoming"
+                    ? `Opens in ${formatCountdown(scheduleState.startsInSec)}`
+                    : attempt.status === "assigned" && scheduleState.status === "expired"
+                      ? "Assessment expired"
+                      : attempt.status === "in_progress"
+                        ? "Continue to interview round"
+                        : "Start assessment"}
               </AnimatedButton>
               <p className="text-center text-xs text-[var(--text-muted)]">
                 {attempt.status === "in_progress" ? "Your assessment timer continues from its original backend deadline." : "Your timer begins only after you select Start assessment."}
@@ -1284,6 +1408,21 @@ export function CandidateCodingWorkspace() {
             </div>
           </AnimatedCard>
         </main>
+      </AnimatedPage>
+    );
+  }
+
+  if (attempt.status === "cancelled") {
+    return (
+      <AnimatedPage className="min-h-screen bg-[var(--bg)] text-[var(--text)] grid place-items-center p-6">
+        <AnimatedCard className="w-full max-w-md p-7 text-center space-y-4 border-[var(--red)]">
+          <StatusBadge status="cancelled" label={`Terminated · ${combinedWarningCount}/${warningLimit} warnings`} />
+          <h1 className="text-xl font-bold text-[var(--text-heading)]">{attempt.title}</h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {attempt.cancellation_reason || "This assessment has been terminated or cancelled and can no longer be resumed."}
+          </p>
+          <Link className="btn-primary w-auto" to="/candidate/dashboard">Back to assigned tests</Link>
+        </AnimatedCard>
       </AnimatedPage>
     );
   }
@@ -1435,22 +1574,44 @@ export function CandidateCodingWorkspace() {
 
       {/* Proctoring Strip */}
       {codingProctorActive && (
-        <div className="px-3 sm:px-4 pt-2.5">
+        <div className="px-3 sm:px-4 pt-2.5 space-y-2">
           <ProctoringStatus
             compact
             videoRef={faceDetection.videoRef}
-            status={faceDetection.status}
-            message={faceDetection.message}
+            status={faceProctorActive ? faceDetection.status : "inactive"}
+            message={faceProctorActive ? faceDetection.message : "Camera monitoring off"}
             remainingMs={faceDetection.remainingMs}
-            warningCount={proctoringEvents.warningCount}
+            warningCount={combinedWarningCount}
+            warningLimit={warningLimit}
+            tabActive={!closedBookVisibility.tabHidden && !tabWarningBanner}
+            windowFocused={clipboardRestriction.windowFocused}
             connected={navigator.onLine}
+            onRetryCamera={faceProctorActive ? faceDetection.retryCamera : null}
           />
+          {(closedBookVisibility.bannerVisible || tabWarningBanner) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[rgba(180,83,9,0.35)] bg-[var(--yellow-soft)] px-4 py-2 text-xs text-[var(--text-heading)]" role="alert">
+              <p>
+                <strong>Tab inactivity warning:</strong> The assessment tab was inactive for over 10 seconds. Warnings: <strong>{combinedWarningCount}/{warningLimit}</strong>.
+              </p>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  closedBookVisibility.dismissBanner();
+                  setTabWarningBanner(false);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           <ProctoringWarningDialog
             warning={proctorWarningMessage}
-            warningCount={proctoringEvents.warningCount}
+            warningCount={combinedWarningCount}
+            warningLimit={warningLimit}
             onAcknowledge={() => setProctorWarningMessage("")}
           />
-          <ClipboardNotice visible={clipboardRestriction.noticeVisible} />
+          <ClipboardNotice visible={clipboardRestriction.noticeVisible} text={clipboardRestriction.noticeText} />
         </div>
       )}
 
@@ -1509,7 +1670,7 @@ export function CandidateCodingWorkspace() {
             {question && <StatusBadge status="accent" label={`${question.marks} marks`} />}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className={`flex-1 overflow-y-auto p-5 space-y-5 ${codingProctorActive ? "restricted-assessment-prompt" : ""}`}>
             {attempt.instructions && (
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap">
                 {attempt.instructions}

@@ -43,8 +43,10 @@ import {
 } from "./interviewRoutes.js";
 import {
   assessmentTotalDuration,
+  evaluateAssessmentSchedule,
   legacyAssessmentConfiguration,
   normalizeAssessmentConfiguration,
+  normalizeIsoUtc,
   validateAssessmentConfiguration,
 } from "./assessmentConfig.js";
 
@@ -856,13 +858,30 @@ app.post("/api/workspaces/companies/join", requireUser, () => {
 
 app.get("/api/workspaces/assessments", recruiterOnly, async (req, res) => {
   const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
   const rows = await db.collection("assessments").find({ company_id: req.user.company_id }).sort({ updated_at: -1 }).toArray();
+  const ids = rows.map((row) => row.id);
+  const assignments = ids.length
+    ? await db.collection("assignments").find({ assessment_id: { $in: ids } }, { projection: { assessment_id: 1, status: 1 } }).toArray()
+    : [];
+  const counts = new Map();
+  for (const a of assignments) {
+    const entry = counts.get(a.assessment_id) || { total: 0, submitted: 0 };
+    entry.total += 1;
+    if (a.status === "submitted") entry.submitted += 1;
+    counts.set(a.assessment_id, entry);
+  }
   res.json(rows.map((row) => {
     const configuration = readAssessmentConfiguration(row.configuration_json, row);
+    const schedule = evaluateAssessmentSchedule(configuration, now);
+    const stat = counts.get(row.id) || { total: 0, submitted: 0 };
     return {
       ...stripMongoId(row),
       coding_enabled: configuration.rounds.some((round) => round.type === "coding" && round.enabled),
       rounds: configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order),
+      assigned_count: stat.total,
+      submitted_count: stat.submitted,
+      ...schedule,
       configuration_json: undefined,
       current_version_id: undefined,
     };
@@ -925,6 +944,123 @@ app.patch("/api/workspaces/assessments/:assessmentId", recruiterOnly, async (req
   await db.collection("assessments").updateOne({ id: req.params.assessmentId, company_id: req.user.company_id }, { $set: update });
   const row = await db.collection("assessments").findOne({ id: req.params.assessmentId });
   res.json(stripMongoId(row));
+});
+
+app.patch("/api/workspaces/assessments/:assessmentId/schedule", recruiterOnly, async (req, res) => {
+  const startRaw = req.body?.start_at ? String(req.body.start_at).trim() : "";
+  const expiresRaw = req.body?.expires_at ? String(req.body.expires_at).trim() : "";
+  if (startRaw && !Number.isFinite(Date.parse(startRaw))) {
+    throw httpError(422, "Assessment start date/time is invalid.");
+  }
+  if (expiresRaw && !Number.isFinite(Date.parse(expiresRaw))) {
+    throw httpError(422, "Assessment expiry date/time is invalid.");
+  }
+  const startIso = startRaw ? normalizeIsoUtc(startRaw) : "";
+  const expiresIso = expiresRaw ? normalizeIsoUtc(expiresRaw) : "";
+  if (startIso && expiresIso && Date.parse(expiresIso) <= Date.parse(startIso)) {
+    throw httpError(422, "Assessment expiry must be after its start date/time.");
+  }
+
+  const db = await getDb();
+  const assessment = await db.collection("assessments").findOne({ id: req.params.assessmentId, company_id: req.user.company_id });
+  if (!assessment) throw httpError(404, "Assessment not found.");
+  if (assessment.status === "cancelled") throw httpError(409, "Cancelled assessments cannot be rescheduled.");
+
+  const now = Math.floor(Date.now() / 1000);
+  const configuration = readAssessmentConfiguration(assessment.configuration_json, assessment);
+  configuration.start_at = startIso;
+  configuration.expires_at = expiresIso;
+
+  await db.collection("assessments").updateOne(
+    { id: assessment.id, company_id: req.user.company_id },
+    { $set: { configuration_json: JSON.stringify(configuration), updated_at: now } },
+  );
+
+  if (assessment.current_version_id) {
+    const version = await db.collection("assessment_versions").findOne({ id: assessment.current_version_id });
+    if (version?.snapshot_json) {
+      const snapshot = JSON.parse(version.snapshot_json);
+      snapshot.configuration = normalizeAssessmentConfiguration(
+        { ...(snapshot.configuration || {}), start_at: startIso, expires_at: expiresIso },
+        snapshot,
+      );
+      await db.collection("assessment_versions").updateOne(
+        { id: version.id },
+        { $set: { snapshot_json: JSON.stringify(snapshot) } },
+      );
+    }
+  }
+
+  const schedule = evaluateAssessmentSchedule(configuration, now);
+  res.json({ id: assessment.id, status: assessment.status, ...schedule });
+});
+
+app.post("/api/workspaces/assessments/:assessmentId/cancel", recruiterOnly, async (req, res) => {
+  const db = await getDb();
+  const assessment = await db.collection("assessments").findOne({ id: req.params.assessmentId, company_id: req.user.company_id });
+  if (!assessment) throw httpError(404, "Assessment not found.");
+  if (assessment.status === "cancelled") return res.json({ id: assessment.id, status: "cancelled" });
+
+  const now = Math.floor(Date.now() / 1000);
+  const reason = String(req.body?.reason || "Assessment cancelled by company.").trim().slice(0, 300);
+  await db.collection("assessments").updateOne(
+    { id: assessment.id, company_id: req.user.company_id },
+    { $set: { status: "cancelled", cancellation_reason: reason, cancelled_at: now, updated_at: now } },
+  );
+  await db.collection("assignments").updateMany(
+    { assessment_id: assessment.id, status: "assigned" },
+    { $set: { status: "cancelled", cancellation_reason: reason, cancelled_at: now, updated_at: now } },
+  );
+  res.json({ id: assessment.id, status: "cancelled", cancellation_reason: reason });
+});
+
+app.get("/api/workspaces/assessments/:assessmentId/assignments", recruiterOnly, async (req, res) => {
+  const db = await getDb();
+  const assessment = await db.collection("assessments").findOne({ id: req.params.assessmentId, company_id: req.user.company_id });
+  if (!assessment) throw httpError(404, "Assessment not found.");
+  const rows = await db.collection("assignments").find({ assessment_id: assessment.id }).sort({ created_at: -1 }).toArray();
+  const enriched = await Promise.all(rows.map(async (row) => {
+    const [cand, events] = await Promise.all([
+      db.collection("users").findOne({ email: row.candidate_email }, { projection: { name: 1, email: 1 } }),
+      db.collection("proctoring_events").find({ assignment_id: row.id }).toArray(),
+    ]);
+    return {
+      id: row.id,
+      candidate_email: row.candidate_email,
+      candidate_name: cand?.name || row.candidate_email,
+      status: row.status,
+      score: row.score,
+      started_at: row.started_at,
+      submitted_at: row.submitted_at,
+      created_at: row.created_at,
+      cancellation_reason: row.cancellation_reason || "",
+      warning_count: events.reduce((sum, ev) => sum + Number(ev.contributes_warning || 0), 0),
+    };
+  }));
+  res.json(enriched);
+});
+
+app.delete("/api/workspaces/assessments/:assessmentId/assignments/:assignmentId", recruiterOnly, async (req, res) => {
+  const db = await getDb();
+  const assessment = await db.collection("assessments").findOne({ id: req.params.assessmentId, company_id: req.user.company_id });
+  if (!assessment) throw httpError(404, "Assessment not found.");
+  const assignment = await db.collection("assignments").findOne({ id: req.params.assignmentId, assessment_id: assessment.id });
+  if (!assignment) throw httpError(404, "Assignment not found.");
+  if (assignment.status === "submitted") throw httpError(409, "Submitted assignments cannot be revoked.");
+
+  const now = Math.floor(Date.now() / 1000);
+  const reason = "Assignment cancelled by company.";
+  await db.collection("assignments").updateOne(
+    { id: assignment.id, assessment_id: assessment.id },
+    { $set: { status: "cancelled", cancellation_reason: reason, cancelled_at: now, updated_at: now } },
+  );
+  if (assignment.interview_session_id) {
+    await db.collection("interview_sessions").updateOne(
+      { id: assignment.interview_session_id, status: "in_progress" },
+      { $set: { status: "cancelled", closed_book_active: 0, cancellation_reason: reason, cancelled_at: now, updated_at: now } },
+    );
+  }
+  res.json({ id: assignment.id, status: "cancelled" });
 });
 
 app.get("/api/workspaces/assessments/:assessmentId/builder", recruiterOnly, async (req, res) => {
@@ -1146,40 +1282,67 @@ app.post("/api/workspaces/assessments/:assessmentId/assignments", recruiterOnly,
     db.collection("users").findOne({ email: candidateEmail }),
   ]);
   if (!assessment) throw httpError(404, "Assessment not found.");
+  if (assessment.status === "cancelled") throw httpError(409, "Cancelled assessments cannot be assigned.");
   if (assessment.status !== "published") throw httpError(409, "Publish the assessment before assigning it.");
   if (!assessment.current_version_id) throw httpError(409, "Publish and validate this coding assessment before assigning it.");
   if (!candidate || candidate.role !== "candidate") throw httpError(404, "Candidate account not found.");
 
-  const id = crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);
-  try {
-    await db.collection("assignments").insertOne({
-      id,
-      assessment_id: req.params.assessmentId,
-      candidate_email: candidateEmail,
-      status: "assigned",
-      submission_json: null,
-      version_id: assessment.current_version_id,
-      started_at: null,
-      expires_at: null,
-      submitted_at: null,
-      score: null,
-      result_json: null,
-      interview_session_id: null,
-      active_round_index: 0,
-      completed_rounds_json: "[]",
-      created_at: now,
-      updated_at: now,
-    });
-  } catch (error) {
-    if (error?.code === 11000) throw httpError(409, "This candidate is already assigned this assessment.");
-    throw error;
+  const existing = await db.collection("assignments").findOne({ assessment_id: req.params.assessmentId, candidate_email: candidateEmail });
+  if (existing && existing.status !== "cancelled") {
+    throw httpError(409, "This candidate is already assigned this assessment.");
   }
+
+  const id = existing ? existing.id : crypto.randomUUID();
+  if (existing && existing.status === "cancelled") {
+    await db.collection("assignments").updateOne(
+      { id: existing.id },
+      {
+        $set: {
+          status: "assigned",
+          version_id: assessment.current_version_id,
+          started_at: null,
+          expires_at: null,
+          submitted_at: null,
+          score: null,
+          result_json: null,
+          submission_json: null,
+          interview_session_id: null,
+          active_round_index: 0,
+          completed_rounds_json: "[]",
+          cancellation_reason: "",
+          cancelled_at: null,
+          updated_at: now,
+        },
+      },
+    );
+    return res.status(201).json({ id, status: "assigned" });
+  }
+
+  await db.collection("assignments").insertOne({
+    id,
+    assessment_id: req.params.assessmentId,
+    candidate_email: candidateEmail,
+    status: "assigned",
+    submission_json: null,
+    version_id: assessment.current_version_id,
+    started_at: null,
+    expires_at: null,
+    submitted_at: null,
+    score: null,
+    result_json: null,
+    interview_session_id: null,
+    active_round_index: 0,
+    completed_rounds_json: "[]",
+    created_at: now,
+    updated_at: now,
+  });
   res.status(201).json({ id, status: "assigned" });
 });
 
 app.get("/api/workspaces/assignments", candidateOnly, async (req, res) => {
   const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
   const rows = await db.collection("assignments").find({ candidate_email: req.user.email }).sort({ created_at: -1 }).toArray();
   const result = await Promise.all(rows.map(async (row) => {
     const assessment = await db.collection("assessments").findOne({ id: row.assessment_id });
@@ -1188,10 +1351,15 @@ app.get("/api/workspaces/assignments", candidateOnly, async (req, res) => {
     let snapshot = null;
     try { snapshot = JSON.parse(version?.snapshot_json || "null"); } catch { snapshot = null; }
     const configuration = normalizeAssessmentConfiguration(snapshot?.configuration, snapshot || assessment || row);
+    const schedule = evaluateAssessmentSchedule(configuration, now);
+    const effectiveStatus = assessment?.status === "cancelled" && row.status === "assigned" ? "cancelled" : row.status;
     return {
       id: row.id,
-      status: row.status,
+      status: effectiveStatus,
       created_at: row.created_at,
+      submitted_at: row.submitted_at || null,
+      score: row.score ?? null,
+      cancellation_reason: row.cancellation_reason || assessment?.cancellation_reason || "",
       assessment_id: assessment?.id || row.assessment_id,
       title: assessment?.title || "",
       description: assessment?.description || "",
@@ -1201,6 +1369,7 @@ app.get("/api/workspaces/assignments", candidateOnly, async (req, res) => {
         ? configuration.rounds.some((round) => round.type === "coding" && round.enabled)
         : Boolean(row.version_id),
       rounds: configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order),
+      ...schedule,
     };
   }));
   res.json(result);
@@ -1208,6 +1377,7 @@ app.get("/api/workspaces/assignments", candidateOnly, async (req, res) => {
 
 app.get("/api/workspaces/assignments/:assignmentId", candidateOnly, async (req, res) => {
   const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
   const row = await db.collection("assignments").findOne({ id: req.params.assignmentId, candidate_email: req.user.email });
   if (!row) throw httpError(404, "Assignment not found.");
   const assessment = await db.collection("assessments").findOne({ id: row.assessment_id });
@@ -1216,10 +1386,13 @@ app.get("/api/workspaces/assignments/:assignmentId", candidateOnly, async (req, 
   let snapshot = null;
   try { snapshot = JSON.parse(version?.snapshot_json || "null"); } catch { snapshot = null; }
   const configuration = normalizeAssessmentConfiguration(snapshot?.configuration, snapshot || assessment || row);
+  const schedule = evaluateAssessmentSchedule(configuration, now);
+  const effectiveStatus = assessment?.status === "cancelled" && row.status === "assigned" ? "cancelled" : row.status;
   res.json({
     id: row.id,
-    status: row.status,
+    status: effectiveStatus,
     created_at: row.created_at,
+    cancellation_reason: row.cancellation_reason || assessment?.cancellation_reason || "",
     assessment_id: assessment?.id || row.assessment_id,
     title: assessment?.title || "",
     description: assessment?.description || "",
@@ -1229,26 +1402,36 @@ app.get("/api/workspaces/assignments/:assignmentId", candidateOnly, async (req, 
       ? configuration.rounds.some((round) => round.type === "coding" && round.enabled)
       : Boolean(row.version_id),
     rounds: configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order),
+    ...schedule,
   });
 });
 
 app.get("/api/workspaces/assignments/:assignmentId/overview", candidateOnly, async (req, res) => {
   const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
   const row = await db.collection("assignments").findOne({ id: req.params.assignmentId, candidate_email: req.user.email });
   if (!row) throw httpError(404, "Assignment not found.");
   const version = row.version_id ? await db.collection("assessment_versions").findOne({ id: row.version_id }) : null;
   if (!version?.snapshot_json) throw httpError(409, "This assessment has no published configuration.");
   const assessment = await db.collection("assessments").findOne({ id: row.assessment_id });
   const company = assessment ? await db.collection("companies").findOne({ id: assessment.company_id }) : null;
-  const resumeUploaded = Boolean(await db.collection("assignment_resumes").findOne({ assignment_id: row.id, candidate_email: req.user.email }));
+  const [resumeUploaded, events] = await Promise.all([
+    Boolean(await db.collection("assignment_resumes").findOne({ assignment_id: row.id, candidate_email: req.user.email })),
+    db.collection("proctoring_events").find({ assignment_id: row.id }).toArray(),
+  ]);
 
   const snapshot = JSON.parse(version.snapshot_json);
   const configuration = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+  const schedule = evaluateAssessmentSchedule(configuration, now);
+  const warningLimit = Number(configuration.policy?.warning_threshold || 5);
+  const warningCount = events.reduce((sum, ev) => sum + Number(ev.contributes_warning || 0), 0);
   const rounds = configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order);
+  const effectiveStatus = assessment?.status === "cancelled" && row.status === "assigned" ? "cancelled" : row.status;
   res.json({
     id: row.id,
     assessment_id: row.assessment_id,
-    status: row.status,
+    status: effectiveStatus,
+    cancellation_reason: row.cancellation_reason || assessment?.cancellation_reason || "",
     started_at: row.started_at,
     expires_at: row.expires_at,
     submitted_at: row.submitted_at,
@@ -1266,6 +1449,9 @@ app.get("/api/workspaces/assignments/:assignmentId/overview", candidateOnly, asy
     configuration: candidateConfiguration(configuration),
     coding_enabled: rounds.some((round) => round.type === "coding"),
     resume_uploaded: resumeUploaded,
+    warning_count: warningCount,
+    warning_limit: warningLimit,
+    ...schedule,
   });
 });
 
@@ -1310,14 +1496,28 @@ async function startAssignmentHandler(req, res) {
   const db = await getDb();
   const assignment = await db.collection("assignments").findOne({ id: req.params.assignmentId, candidate_email: req.user.email });
   if (!assignment) throw httpError(404, "Assignment not found.");
+  if (assignment.status === "cancelled") {
+    throw httpError(403, assignment.cancellation_reason || "This assessment was terminated or cancelled.");
+  }
   if (assignment.status === "submitted") {
     return res.json({ id: req.params.assignmentId, status: "submitted", expires_at: assignment.expires_at, remaining_seconds: 0 });
+  }
+  const assessment = await db.collection("assessments").findOne({ id: assignment.assessment_id });
+  if (assessment?.status === "cancelled" && assignment.status === "assigned") {
+    throw httpError(403, assessment.cancellation_reason || "This assessment was cancelled by the company.");
   }
   const version = assignment.version_id ? await db.collection("assessment_versions").findOne({ id: assignment.version_id }) : null;
   const snapshot = version ? JSON.parse(version.snapshot_json) : null;
   if (!assignment.version_id || !snapshot) throw httpError(409, "This assignment has no valid published coding version.");
   const now = Math.floor(Date.now() / 1000);
   const configuration = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+  const schedule = evaluateAssessmentSchedule(configuration, now);
+  if (schedule.schedule_status === "upcoming") {
+    throw httpError(409, `This assessment opens at ${schedule.schedule_start_at} and cannot be started early.`);
+  }
+  if (schedule.schedule_status === "expired") {
+    throw httpError(409, "This assessment window has expired.");
+  }
   const rounds = configuration.rounds.filter((round) => round.enabled).sort((a, b) => a.order - b.order);
   if (!rounds.length) throw httpError(409, "This assessment has no enabled rounds.");
   const activeRound = rounds[Number(assignment.active_round_index || 0)];
@@ -1328,13 +1528,14 @@ async function startAssignmentHandler(req, res) {
     const resume = await db.collection("assignment_resumes").findOne({ assignment_id: assignment.id, candidate_email: req.user.email });
     if (!resume) throw httpError(409, "Upload and process the required resume before starting.");
   }
-  const startAtMs = configuration.start_at ? Date.parse(configuration.start_at) : null;
-  const expiryAtMs = configuration.expires_at ? Date.parse(configuration.expires_at) : null;
-  if (startAtMs && now * 1000 < startAtMs) throw httpError(409, "This assessment is not available yet.");
-  if (expiryAtMs && now * 1000 >= expiryAtMs) throw httpError(409, "This assessment has expired.");
 
   const durationMinutes = Number(snapshot.duration_minutes) || assessmentTotalDuration(configuration);
-  const requestedExpiry = assignment.status === "assigned" ? now + durationMinutes * 60 : (assignment.expires_at || now);
+  const rawDeadline = now + durationMinutes * 60;
+  const cappedDeadline = schedule.expires_sec !== null ? Math.min(rawDeadline, schedule.expires_sec) : rawDeadline;
+  const requestedExpiry = assignment.status === "assigned" ? cappedDeadline : (assignment.expires_at || now);
+  if (assignment.status === "in_progress" && requestedExpiry <= now) {
+    throw httpError(409, "The allocated time for this assessment has expired.");
+  }
   if (assignment.status === "assigned") {
     await db.collection("assignments").updateOne(
       { id: req.params.assignmentId, candidate_email: req.user.email, status: "assigned" },
@@ -1348,6 +1549,7 @@ async function startAssignmentHandler(req, res) {
     started_at: current.started_at,
     expires_at: current.expires_at,
     remaining_seconds: Math.max(0, current.expires_at - now),
+    server_now: now,
   });
 }
 
@@ -1428,9 +1630,19 @@ app.get("/api/workspaces/assignments/:assignmentId/coding", candidateOnly, async
     throw httpError(409, "The active assessment round is not coding.");
   }
 
-  const answerRows = await db.collection("coding_answers").find({ assignment_id: req.params.assignmentId }).toArray();
+  const [answerRows, proctorEvents] = await Promise.all([
+    db.collection("coding_answers").find({ assignment_id: req.params.assignmentId }).toArray(),
+    db.collection("proctoring_events").find({ assignment_id: req.params.assignmentId }).toArray(),
+  ]);
   const answers = new Map(answerRows.map((row) => [row.question_id, row.code]));
   const now = Math.floor(Date.now() / 1000);
+  const config = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+  const schedule = evaluateAssessmentSchedule(config, now);
+  const warningLimit = Number(config.policy?.warning_threshold || 5);
+  const warningCount = proctorEvents.reduce((sum, ev) => sum + Number(ev.contributes_warning || 0), 0);
+  const effectiveExpiresAt = schedule.expires_sec !== null
+    ? Math.min(Number(assignment.expires_at || schedule.expires_sec), schedule.expires_sec)
+    : Number(assignment.expires_at || 0);
   const questions = snapshot.questions.map((question) => ({
     id: question.id,
     position: question.position,
@@ -1452,13 +1664,17 @@ app.get("/api/workspaces/assignments/:assignmentId/coding", candidateOnly, async
   res.json({
     id: req.params.assignmentId,
     status: assignment.status,
+    cancellation_reason: assignment.cancellation_reason || "",
     title: snapshot.title,
     instructions: snapshot.instructions,
     company: company?.name || "",
     language: snapshot.language,
     duration_minutes: snapshot.duration_minutes,
-    expires_at: assignment.expires_at,
-    remaining_seconds: Math.max(0, (assignment.expires_at || 0) - now),
+    expires_at: effectiveExpiresAt,
+    remaining_seconds: effectiveExpiresAt ? Math.max(0, effectiveExpiresAt - now) : 0,
+    server_now: now,
+    warning_count: warningCount,
+    warning_limit: warningLimit,
     questions,
     submission,
   });
@@ -1561,7 +1777,17 @@ app.post("/api/workspaces/assignments/:assignmentId/coding/run", candidateOnly, 
 });
 
 app.post("/api/workspaces/assignments/:assignmentId/proctoring-events", candidateOnly, async (req, res) => {
-  const allowedTypes = new Set(["FACE_MISSING", "MULTIPLE_FACES", "TAB_SWITCH", "SCREENSHOT_ATTEMPT", "CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE"]);
+  const allowedTypes = new Set([
+    "FACE_MISSING",
+    "MULTIPLE_FACES",
+    "TAB_SWITCH",
+    "SCREENSHOT_ATTEMPT",
+    "CLIPBOARD_ATTEMPT",
+    "DEVTOOLS_SHORTCUT",
+    "WINDOW_BLUR",
+    "CAMERA_UNAVAILABLE",
+    "DETECTION_UNAVAILABLE",
+  ]);
   const eventType = String(req.body?.event_type || "").trim();
   const episodeId = String(req.body?.episode_id || "").trim();
   const eventId = String(req.body?.event_id || episodeId || "").trim();
@@ -1572,12 +1798,21 @@ app.post("/api/workspaces/assignments/:assignmentId/proctoring-events", candidat
   if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86400000) {
     throw httpError(422, "Duration is out of range.");
   }
+  if (eventType === "TAB_SWITCH" && durationMs <= 10000) {
+    throw httpError(422, "Tab-switch warning only triggers after more than 10 continuous seconds hidden.");
+  }
   const db = await getDb();
   const assignment = await db.collection("assignments").findOne({ id: req.params.assignmentId, candidate_email: req.user.email });
   if (!assignment) throw httpError(404, "Assignment not found.");
   if (assignment.status !== "in_progress") throw httpError(409, "This coding assessment is not active.");
 
-  const contributes = !["CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE"].includes(eventType)
+  const version = assignment.version_id ? await db.collection("assessment_versions").findOne({ id: assignment.version_id }) : null;
+  let snapshot = {};
+  try { snapshot = JSON.parse(version?.snapshot_json || "{}"); } catch { snapshot = {}; }
+  const config = normalizeAssessmentConfiguration(snapshot.configuration, snapshot);
+  const warningLimit = Number(config.policy?.warning_threshold || 5);
+
+  const contributes = !["CLIPBOARD_ATTEMPT", "CAMERA_UNAVAILABLE", "DETECTION_UNAVAILABLE", "WINDOW_BLUR"].includes(eventType)
     ? (req.body?.contributes_warning === false ? 0 : 1)
     : 0;
   const now = Math.floor(Date.now() / 1000);
@@ -1612,15 +1847,31 @@ app.post("/api/workspaces/assignments/:assignmentId/proctoring-events", candidat
 
   const events = await db.collection("proctoring_events").find({ assignment_id: assignment.id }).toArray();
   const warningCount = events.reduce((sum, ev) => sum + Number(ev.contributes_warning || 0), 0);
-  let cancelled = false;
-  if (warningCount > 8) {
+  const cancelled = warningCount >= warningLimit;
+  const cancellationReason = cancelled
+    ? `Assessment terminated: reached the maximum warning limit (${warningCount}/${warningLimit}).`
+    : "";
+  if (cancelled) {
     await db.collection("assignments").updateOne(
       { id: assignment.id, candidate_email: req.user.email },
-      { $set: { status: "cancelled", cancellation_reason: "Combined proctoring warnings exceeded the limit", cancelled_at: now, updated_at: now } },
+      { $set: { status: "cancelled", cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
     );
-    cancelled = true;
+    if (assignment.interview_session_id) {
+      await db.collection("interview_sessions").updateOne(
+        { id: assignment.interview_session_id, candidate_email: req.user.email, status: "in_progress" },
+        { $set: { status: "cancelled", closed_book_active: 0, cancellation_reason: cancellationReason, cancelled_at: now, updated_at: now } },
+      );
+    }
   }
-  res.json({ assignment_id: assignment.id, warning_count: warningCount, cancelled, recorded: inserted, duplicate: !inserted });
+  res.json({
+    assignment_id: assignment.id,
+    warning_count: warningCount,
+    warning_limit: warningLimit,
+    cancelled,
+    cancellation_reason: cancellationReason,
+    recorded: inserted,
+    duplicate: !inserted,
+  });
 });
 
 app.get("/api/workspaces/assignments/:assignmentId/proctoring-events", candidateOnly, async (req, res) => {

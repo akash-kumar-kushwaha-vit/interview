@@ -175,6 +175,23 @@ export default function LandingPage({ embedded = false }) {
       return;
     }
 
+    if (isClosedBook && deviceCheck.camera !== true) {
+      setDeviceCheck((prev) => ({ ...prev, testing: true }));
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+        const camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const hasLiveTrack = camStream.getVideoTracks().some((t) => t.readyState === "live");
+        camStream.getTracks().forEach((t) => t.stop());
+        if (!hasLiveTrack) throw new Error("No active camera track");
+        setDeviceCheck((prev) => ({ ...prev, camera: true, testing: false }));
+      } catch {
+        setDeviceCheck((prev) => ({ ...prev, camera: false, testing: false }));
+        setStartError("Closed-book interviews require camera access. Please allow camera permission and click Check devices.");
+        setStep(2);
+        return;
+      }
+    }
+
     try {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (AudioContext) {
@@ -482,7 +499,7 @@ export default function LandingPage({ embedded = false }) {
                           <ShieldCheck size={15} className="text-[var(--accent-text)]" /> Closed-book round mode
                         </span>
                         <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
-                          Monitors tab inactivity exceeding 10 continuous seconds, restricts clipboard actions, and enables optional camera presence checks.
+                          Monitors tab switches (&gt;10s), camera absence (&gt;60s), multiple faces, and clipboard/DevTools shortcuts toward the 5-warning termination limit. Camera frames stay local in your browser.
                         </p>
                       </div>
                     </label>

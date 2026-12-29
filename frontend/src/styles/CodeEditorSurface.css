@@ -57,3 +57,8 @@
   color: var(--red-text);
   line-height: 1.5;
 }
+
+.restricted-assessment-prompt {
+  -webkit-user-select: none;
+  user-select: none;
+}

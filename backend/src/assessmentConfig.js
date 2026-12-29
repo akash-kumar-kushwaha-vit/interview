@@ -49,6 +49,45 @@ export function legacyAssessmentConfiguration(assessment = {}) {
   };
 }
 
+export function normalizeIsoUtc(value) {
+  if (!value) return "";
+  const raw = String(value).trim();
+  if (!raw) return "";
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw;
+  return new Date(parsed).toISOString();
+}
+
+export function evaluateAssessmentSchedule(configuration = {}, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const startMs = configuration?.start_at ? Date.parse(String(configuration.start_at)) : NaN;
+  const expiresMs = configuration?.expires_at ? Date.parse(String(configuration.expires_at)) : NaN;
+  const hasStart = Number.isFinite(startMs);
+  const hasExpiry = Number.isFinite(expiresMs);
+  const startSec = hasStart ? Math.floor(startMs / 1000) : null;
+  const expiresSec = hasExpiry ? Math.floor(expiresMs / 1000) : null;
+
+  let scheduleStatus = "always_open";
+  if (hasStart && nowSeconds < startSec) {
+    scheduleStatus = "upcoming";
+  } else if (hasExpiry && nowSeconds >= expiresSec) {
+    scheduleStatus = "expired";
+  } else if (hasStart || hasExpiry) {
+    scheduleStatus = "open";
+  }
+
+  return {
+    schedule_start_at: hasStart ? new Date(startMs).toISOString() : null,
+    schedule_expires_at: hasExpiry ? new Date(expiresMs).toISOString() : null,
+    start_sec: startSec,
+    expires_sec: expiresSec,
+    schedule_status: scheduleStatus,
+    can_start: scheduleStatus === "open" || scheduleStatus === "always_open",
+    starts_in_seconds: startSec !== null ? Math.max(0, startSec - nowSeconds) : 0,
+    window_remaining_seconds: expiresSec !== null ? Math.max(0, expiresSec - nowSeconds) : null,
+    server_now: nowSeconds,
+  };
+}
+
 export function normalizeAssessmentConfiguration(value, assessment = {}) {
   const defaults = legacyAssessmentConfiguration(assessment);
   if (!isRecord(value)) return defaults;
@@ -57,10 +96,16 @@ export function normalizeAssessmentConfiguration(value, assessment = {}) {
   const policy = isRecord(value.policy) ? value.policy : {};
   const hasAiRound = rounds.some((round) => round?.enabled && ["hr", "technical"].includes(round.type));
   const defaultAi = defaults.ai;
+  const parsedThreshold = Number(policy.warning_threshold);
+  const warningThreshold = Number.isInteger(parsedThreshold) && parsedThreshold >= 1 && parsedThreshold <= 20
+    ? parsedThreshold
+    : defaults.policy.warning_threshold;
 
   return {
     ...defaults,
     ...value,
+    start_at: value.start_at ? normalizeIsoUtc(value.start_at) : "",
+    expires_at: value.expires_at ? normalizeIsoUtc(value.expires_at) : "",
     rounds: rounds.map((round, index) => {
       const type = ROUND_TYPES.has(round?.type) ? round.type : defaults.rounds[index]?.type || "coding";
       const defaultRound = defaults.rounds.find((item) => item.type === type) || defaults.rounds[0];
@@ -83,6 +128,7 @@ export function normalizeAssessmentConfiguration(value, assessment = {}) {
     policy: {
       ...defaults.policy,
       ...policy,
+      warning_threshold: warningThreshold,
       resume_required: policy.resume_required === undefined ? hasAiRound : Boolean(policy.resume_required),
     },
   };
